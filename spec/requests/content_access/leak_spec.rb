@@ -31,7 +31,9 @@ RSpec.describe "Content access leaks" do
   def expect_no_leak(path, headers: {})
     get path, headers: headers
     if ENV["LEAK_DEBUG"]
-      response.body.to_enum(:scan, /#{marker}/).each { puts response.body[[$~.begin(0) - 200, 0].max, 260].inspect }
+      response.body.to_enum(:scan, /#{marker}/).each do
+        puts response.body[[Regexp.last_match.begin(0) - 200, 0].max, 260].inspect
+      end
     end
     expect(response.body).not_to include(marker), "#{path} leaked the article body"
     expect(response.body).not_to include(comment_marker), "#{path} leaked a comment"

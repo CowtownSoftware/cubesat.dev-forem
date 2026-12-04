@@ -52,10 +52,26 @@ module ContentAccess
     LEVELS.key(value.to_i)
   end
 
+  # The site default is one value for the whole site. Read and write it under the
+  # default subforem so background jobs, which have no request, see the same value.
   def default_level
-    level_value(Settings::ContentAccessDefaults.default_access_level)
+    level_value(Settings::ContentAccessDefaults.default_access_level(subforem_id: Subforem.cached_default_id))
   rescue KeyError
     MEMBERS
+  end
+
+  def default_level_name
+    level_name(default_level)
+  end
+
+  # Stores a new site default and recomputes every article.
+  # @return [Boolean]
+  def update_default_level!(name)
+    return false unless LEVELS.key?(name.to_s)
+
+    Settings::ContentAccessDefaults.set_default_access_level(name.to_s, subforem_id: Subforem.cached_default_id)
+    RecomputeWorker.perform_async
+    true
   end
 
   # @param user [User, nil]
@@ -173,6 +189,9 @@ module ContentAccess
     Nokogiri::HTML5.fragment(snippet_html(article)).text.squish
   end
 
+  # Roles an admin can allow to post with a restricted tag.
+  TAG_POSTING_ROLES = %w[trusted super_moderator base_subscriber].freeze
+
   # Who may put a restricted tag on their article.
   def can_use_tag?(user, tag)
     return true unless tag.restricted?
@@ -182,6 +201,6 @@ module ContentAccess
     # Rolify's has_role? is private on User; Authorizer calls it the same way.
     return true if user.__send__(:has_role?, :tag_contributor, tag)
 
-    tag.allowed_role_names.any? { |role| Role::ROLES.include?(role) && user.__send__(:has_role?, role) }
+    tag.allowed_role_names.any? { |role| TAG_POSTING_ROLES.include?(role) && user.__send__(:has_role?, role) }
   end
 end

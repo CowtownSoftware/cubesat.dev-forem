@@ -42,6 +42,8 @@
     </div>
   </div>
 
+  <%= render "admin/content_access/tag_card", tag: @tag %><%# cubesat.dev fork %>
+
   <div class="crayons-card crayons-card--content-rows">
     <h2 class="crayons-subtitle-1">Edit details</h2>
     <%= render "form", tag: @tag, badges_for_options: @badges_for_options %>

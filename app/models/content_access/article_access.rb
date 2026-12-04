@@ -49,7 +49,12 @@ module ContentAccess
       return if names.empty?
 
       existing = cached_tag_list_in_database.to_s.split(",").map { |name| name.strip.downcase }
-      added_by_moderators = id ? TagAdjustment.where(article_id: id, adjustment_type: "addition", status: "committed").pluck(:tag_name) : []
+      added_by_moderators = if id
+                              TagAdjustment.where(article_id: id, adjustment_type: "addition", status: "committed")
+                                .pluck(:tag_name)
+                            else
+                              []
+                            end
       new_names = names - existing - added_by_moderators.map(&:downcase)
       return if new_names.empty?
 
@@ -57,8 +62,7 @@ module ContentAccess
         next if ContentAccess.can_use_tag?(user, tag)
 
         errors.add(:tag_list, I18n.t("models.article.content_access.restricted_tag",
-                                     tag: tag.name,
-                                     default: "Only approved authors can post with #%{tag}."))
+                                     tag: tag.name))
       end
     end
   end

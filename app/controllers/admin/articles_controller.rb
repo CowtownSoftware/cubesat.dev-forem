@@ -12,6 +12,7 @@ module Admin
       email_digest_eligible video main_image main_image_background_hex_color
       score max_score baseline_score public_reactions_count comments_count
       cached_tag_list co_author_ids hidden_billboard_locations marked_as_spam_at
+      access_level access_override
     ].freeze
     USER_NOTES_CACHE_EXPIRY = 4.hours
     USER_NOTES_PREVIEW_LIMIT = 3
@@ -29,6 +30,7 @@ module Admin
       :baseline_score,
       :co_author_ids_list,
       :published_at,
+      :access_override, # cubesat.dev fork
       { context_notes_attributes: %i[id body_markdown], hidden_billboard_locations: [] },
     ].freeze
 

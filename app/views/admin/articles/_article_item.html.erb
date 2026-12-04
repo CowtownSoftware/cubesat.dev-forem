@@ -252,6 +252,7 @@
           </label>
         </div>
       </div>
+      <%= render "admin/content_access/article_override", f: f, article: article if local_assigns[:show_on_individual_article_only] %><%# cubesat.dev fork %>
       <% if local_assigns[:show_on_individual_article_only] %>
         <fieldset class="crayons-field">
           <legend class="crayons-field__label pl-0">

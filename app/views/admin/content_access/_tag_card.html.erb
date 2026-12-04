@@ -1,0 +1,60 @@
+<%# cubesat.dev fork: see FORK.md. Locals: tag %>
+<% contributor_role_id = Role.where(name: "tag_contributor", resource_type: "Tag", resource_id: tag.id).pick(:id) %>
+<% contributors = contributor_role_id ? User.joins(:roles).where(roles: { id: contributor_role_id }).select(:id, :username).order(:username).to_a : [] %>
+<% rule = ContentAccessRule.find_by(subject_type: "Tag", subject_id: tag.id) %>
+<div class="crayons-card p-6">
+  <h2 class="crayons-subtitle-1">Content access</h2>
+  <p class="color-secondary mb-4">
+    Who can read posts with #<%= tag.name %>:
+    <strong><%= rule ? rule.access_level : "site default (#{ContentAccess.default_level_name})" %></strong>.
+    <%= link_to "Change on the content access page", admin_content_access_rules_path, class: "c-link c-link--branded" %>
+  </p>
+
+  <%= form_with url: admin_tag_content_access_path(tag.id), scope: :tag, method: :patch, local: true do |f| %>
+    <div class="crayons-field crayons-field--checkbox">
+      <%= f.check_box :restricted, { checked: tag.restricted?, class: "crayons-checkbox", id: "tag_restricted" } %>
+      <div class="mt-0">
+        <%= f.label :restricted, "Only approved authors can post with this tag", class: "crayons-field__label", for: "tag_restricted" %>
+        <p class="crayons-field__description">
+          Admins, this tag's moderators and the contributors below can always post with it.
+        </p>
+      </div>
+    </div>
+    <fieldset class="crayons-field mt-3">
+      <legend class="crayons-field__label pl-0">Also allow everyone with these roles</legend>
+      <%= hidden_field_tag "tag[allowed_role_names][]", "", id: nil %>
+      <div class="flex flex-wrap gap-4 mt-2">
+        <% ContentAccess::TAG_POSTING_ROLES.each do |role| %>
+          <div class="crayons-field crayons-field--checkbox">
+            <%= check_box_tag "tag[allowed_role_names][]", role, tag.allowed_role_names.include?(role),
+                              id: "tag_allowed_role_#{role}", class: "crayons-checkbox" %>
+            <%= label_tag "tag_allowed_role_#{role}", role.humanize, class: "crayons-field__label" %>
+          </div>
+        <% end %>
+      </div>
+    </fieldset>
+    <%= f.submit "Save posting rules", class: "crayons-btn mt-3" %>
+  <% end %>
+
+  <h3 class="crayons-subtitle-2 mt-6">Contributors</h3>
+  <%= form_with url: admin_tag_contributors_path(tag.id), scope: :tag, method: :post, local: true, class: "flex gap-2 items-end my-3" do |f| %>
+    <div class="crayons-field">
+      <%= f.label :username, "Add contributor", class: "crayons-field__label", for: "tag_contributor_username" %>
+      <%= f.text_field :username, class: "crayons-textfield", placeholder: "username", id: "tag_contributor_username" %>
+    </div>
+    <%= f.submit "Add contributor", class: "crayons-btn" %>
+  <% end %>
+  <% if contributors.any? %>
+    <ul class="list-none">
+      <% contributors.each do |user| %>
+        <li class="flex justify-between mb-2">
+          <a href="<%= URL.user(user) %>" target="_blank" rel="noopener noreferrer">@<%= user.username %></a>
+          <%= button_to "Remove", admin_tag_contributor_path(tag.id, user.id), method: :delete,
+                                                                               class: "crayons-btn crayons-btn--danger crayons-btn--s" %>
+        </li>
+      <% end %>
+    </ul>
+  <% else %>
+    <p class="color-secondary">No contributors yet.</p>
+  <% end %>
+</div>

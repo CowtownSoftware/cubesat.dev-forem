@@ -22,6 +22,7 @@ class AdminMenu
       item(name: "organizations"),
       item(name: "podcasts"),
       item(name: "tags"),
+      item(name: "content access", controller: "content_access_rules"), # cubesat.dev fork
       item(name: "concepts", controller: "concepts"),
       item(name: "emails"),
       item(name: "user queries", controller: "user_queries"),

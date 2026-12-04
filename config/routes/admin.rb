@@ -160,6 +160,13 @@ namespace :admin do
     end
     resources :tags, only: %i[index new create update edit] do
       resource :moderator, only: %i[create destroy], module: "tags"
+      # cubesat.dev fork: see FORK.md
+      resource :content_access, only: %i[update], module: "tags", controller: "content_access"
+      resources :contributors, only: %i[create destroy], module: "tags"
+    end
+    # cubesat.dev fork: see FORK.md
+    resources :content_access_rules, only: %i[index create update destroy] do
+      patch :update_default, on: :collection
     end
     resources :concepts do
       member do

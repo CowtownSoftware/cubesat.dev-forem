@@ -1,0 +1,86 @@
+<%# cubesat.dev fork: see FORK.md %>
+<% level_options = ContentAccess::LEVELS.keys.map { |level| [t("views.content_access.levels.#{level}"), level] } %>
+<header class="mb-4">
+  <h1 class="crayons-title mb-0">Content access</h1>
+  <p class="color-secondary">
+    Choose which posts visitors can read in full. Everyone else sees the first paragraphs and a sign-up prompt.
+  </p>
+</header>
+
+<% unless ContentAccess.active? %>
+  <div class="crayons-notice crayons-notice--warning mb-4" aria-live="polite">
+    These settings have no effect yet.
+    <% unless ContentAccess.enabled? %>Turn on the <code>content_access</code> feature flag.<% end %>
+    <% unless Settings::UserExperience.public %>Make the site public under Config.<% end %>
+  </div>
+<% end %>
+
+<div class="grid gap-6">
+  <div class="crayons-card p-6">
+    <h2 class="crayons-subtitle-1">Site default</h2>
+    <p class="color-secondary mb-4">Applies to every post that no rule below matches.</p>
+    <%= form_with url: update_default_admin_content_access_rules_path, method: :patch, local: true, class: "flex gap-2 items-end" do %>
+      <div class="crayons-field">
+        <%= label_tag :default_access_level, "Default", class: "crayons-field__label" %>
+        <%= select_tag :default_access_level, options_for_select(level_options, @default_level), class: "crayons-select" %>
+      </div>
+      <%= submit_tag "Save default", class: "crayons-btn" %>
+    <% end %>
+    <p class="color-secondary mt-4">
+      Published posts now:
+      <%= ContentAccess::LEVELS.keys.map { |level| "#{@counts.fetch(level, 0)} #{level}" }.join(", ") %>.
+    </p>
+  </div>
+
+  <div class="crayons-card p-6">
+    <h2 class="crayons-subtitle-1">Rules</h2>
+    <p class="color-secondary mb-4">
+      A rule sets the level for posts with a tag, by a member, or from an organization.
+      When several rules match a post, the most open one wins. An override on a single post beats every rule.
+    </p>
+
+    <%= form_with model: ContentAccessRule.new, url: admin_content_access_rules_path, local: true, class: "flex flex-wrap gap-2 items-end mb-6" do |f| %>
+      <div class="crayons-field">
+        <%= f.label :subject_type, "Applies to", class: "crayons-field__label" %>
+        <%= f.select :subject_type, [%w[Tag Tag], %w[Member User], %w[Organization Organization]], {}, class: "crayons-select" %>
+      </div>
+      <div class="crayons-field">
+        <%= f.label :subject_name, "Tag name, username or organization slug", class: "crayons-field__label" %>
+        <%= text_field_tag "content_access_rule[subject_name]", nil, id: "content_access_rule_subject_name", class: "crayons-textfield", placeholder: "news", required: true, autocomplete: "off" %>
+      </div>
+      <div class="crayons-field">
+        <%= f.label :access_level, "Who can read", class: "crayons-field__label" %>
+        <%= f.select :access_level, level_options, { selected: "public" }, class: "crayons-select" %>
+      </div>
+      <%= f.submit "Add rule", class: "crayons-btn" %>
+    <% end %>
+
+    <% if @rules.any? %>
+      <table class="crayons-table w-100">
+        <thead>
+          <tr><th>Applies to</th><th>Who can read</th><th></th></tr>
+        </thead>
+        <tbody>
+          <% @rules.each do |rule| %>
+            <tr>
+              <td><%= rule.subject_type == "User" ? "Member" : rule.subject_type %> <%= rule.subject_label %></td>
+              <td>
+                <%= form_with model: rule, url: admin_content_access_rule_path(rule), method: :patch, local: true, class: "flex gap-2" do |f| %>
+                  <%= f.select :access_level, level_options, {}, class: "crayons-select", id: "rule_level_#{rule.id}" %>
+                  <%= f.submit "Save", class: "crayons-btn crayons-btn--secondary crayons-btn--s" %>
+                <% end %>
+              </td>
+              <td>
+                <%= button_to "Remove", admin_content_access_rule_path(rule), method: :delete,
+                                                                              class: "crayons-btn crayons-btn--danger crayons-btn--s",
+                                                                              form: { data: { confirm: "Remove this rule?" } } %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    <% else %>
+      <p class="color-secondary">No rules yet. Every post uses the site default.</p>
+    <% end %>
+  </div>
+</div>

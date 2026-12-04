@@ -1,0 +1,32 @@
+# cubesat.dev fork: strings for ContentAccess. See FORK.md.
+fr:
+  admin:
+    content_access_rules:
+      bad_level: Niveau d'accès inconnu.
+      created: Enregistré. Les publications sont mises à jour en arrière-plan.
+      default_updated: Valeur par défaut enregistrée. Les publications sont mises à jour en arrière-plan.
+      deleted: Règle supprimée. Les publications sont mises à jour en arrière-plan.
+      not_found: Aucun tag, membre ou organisation ne correspond à ce nom.
+      updated: Enregistré. Les publications sont mises à jour en arrière-plan.
+    tags:
+      content_access:
+        updated: "Règles de publication enregistrées pour #%{tag}."
+      contributors:
+        added: "@%{username} peut maintenant publier avec #%{tag}."
+        removed: "@%{username} retiré de #%{tag}."
+  models:
+    article:
+      content_access:
+        restricted_tag: "Seuls les auteurs approuvés peuvent publier avec #%{tag}."
+  views:
+    content_access:
+      join_prompt: Créez un compte gratuit ou connectez-vous pour continuer la lecture.
+      levels:
+        members: Membres
+        public: Public
+        subscribers: Abonnés
+      members_only: La suite de cette publication est réservée aux membres de %{community}.
+      read_more: Lire la publication complète sur %{community}
+      sign_in: Se connecter
+      sign_up: Créer un compte
+      subscribers_only: Cette publication est réservée aux abonnés.

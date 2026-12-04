@@ -5,7 +5,7 @@ module ContentAccessHelper
   def content_access_feed_description(article, full_description)
     return full_description if ContentAccess.readable?(article, nil)
 
-    link = link_to(t("views.content_access.read_more", default: "Read the full post on %{community}", community: community_name),
+    link = link_to(t("views.content_access.read_more", community: community_name),
                    app_url(article.path))
     "#{ContentAccess.snippet_html(article)}<p>#{link}</p>"
   end
