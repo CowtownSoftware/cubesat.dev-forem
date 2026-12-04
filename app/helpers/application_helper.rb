@@ -1,7 +1,7 @@
 module ApplicationHelper
   include StoryCardHelper
 
-  LARGE_USERBASE_THRESHOLD = 1000
+  LARGE_USERBASE_THRESHOLD = 10000
 
   # @return [Hash<String, String>] the key is the timeframe name and the corresponding is the
   #         translated label.

@@ -97,14 +97,14 @@ pt:
         popular_tags: Tags Populares
       footer:
         built:
-          text_html: Construído no %{forem} — o software %{opensource} que alimenta o %{dev} e outras comunidades inclusivas.
+          text_html: Construído no %{forem}.
           forem: Forem
           opensource: código aberto
           dev: DEV
         desc_html: "%{community} — %{desc}"
         logo: Logo do Forem
         powered:
-          text_html: Feito com amor e %{rails}. %{community} <span title="copyright">&copy;</span> %{copyright}.
+          text_html: "%{community} <span title='copyright'>&copy;</span> %{copyright}."
           rails: Ruby on Rails
         sidebar_desc_html: "%{community}\n%{desc}"
       create_post: Criar Post

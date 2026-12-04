@@ -5,7 +5,7 @@ RSpec.describe ApplicationHelper do
 
   describe "constant definitions" do
     it "defines LARGE_USERBASE_THRESHOLD" do
-      expect(described_class::LARGE_USERBASE_THRESHOLD).to eq 1000
+      expect(described_class::LARGE_USERBASE_THRESHOLD).to eq 10000
     end
 
     it "defines SUBTITLES" do
