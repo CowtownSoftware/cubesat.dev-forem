@@ -14,6 +14,7 @@ class Role < ApplicationRecord
     spam
     subforem_moderator
     tag_moderator
+    tag_contributor
     tech_admin
     trusted
     warned

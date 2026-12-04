@@ -9,6 +9,7 @@ class Article < ApplicationRecord
   include AlgoliaSearchable
   include WebpageTrackable
   include ActivityTrackable
+  include ContentAccess::ArticleAccess # cubesat.dev fork, see FORK.md
   include ProcessedHtmlFinalizable
   include AiDisclosable
 

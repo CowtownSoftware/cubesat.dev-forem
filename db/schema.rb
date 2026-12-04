@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_05_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "ltree"
@@ -141,6 +141,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
   end
 
   create_table "articles", force: :cascade do |t|
+    t.integer "access_level", default: 1, null: false
+    t.integer "access_override"
     t.integer "ai_disclosure_level", default: 0, null: false
     t.text "ai_summary"
     t.datetime "ai_summary_generated_at"
@@ -238,6 +240,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
     t.string "video_source_url"
     t.string "video_state"
     t.string "video_thumbnail_url"
+    t.index ["access_level"], name: "index_articles_on_access_level"
     t.index ["ai_disclosure_level"], name: "index_articles_on_ai_disclosure_level"
     t.index ["cached_label_list"], name: "index_articles_on_cached_label_list", using: :gin
     t.index ["cached_tag_list"], name: "index_articles_on_cached_tag_list", opclass: :gin_trgm_ops, using: :gin
@@ -621,6 +624,15 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
     t.string "team_id"
     t.datetime "updated_at", null: false
     t.index ["app_bundle", "platform"], name: "index_consumer_apps_on_app_bundle_and_platform", unique: true
+  end
+
+  create_table "content_access_rules", force: :cascade do |t|
+    t.integer "access_level", null: false
+    t.datetime "created_at", null: false
+    t.bigint "subject_id", null: false
+    t.string "subject_type", null: false
+    t.datetime "updated_at", null: false
+    t.index ["subject_type", "subject_id"], name: "index_content_access_rules_on_subject_type_and_subject_id", unique: true
   end
 
   create_table "context_notes", force: :cascade do |t|
@@ -1821,6 +1833,16 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
     t.index ["var", "subforem_id"], name: "index_settings_communities_on_var_and_subforem_id", unique: true
   end
 
+  create_table "settings_content_accesses", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.bigint "subforem_id"
+    t.datetime "updated_at", null: false
+    t.text "value"
+    t.string "var", null: false
+    t.index ["subforem_id"], name: "index_settings_content_accesses_on_subforem_id"
+    t.index ["var", "subforem_id"], name: "index_settings_content_accesses_on_var_and_subforem_id", unique: true
+  end
+
   create_table "settings_rate_limits", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.bigint "subforem_id"
@@ -1956,6 +1978,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
   create_table "tags", force: :cascade do |t|
     t.jsonb "additional_questions", default: [], null: false
     t.string "alias_for"
+    t.string "allowed_role_names", default: [], null: false, array: true
     t.bigint "badge_id"
     t.string "bg_color_hex"
     t.string "category", default: "uncategorized", null: false
@@ -1968,6 +1991,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_02_213000) do
     t.string "pretty_name"
     t.string "profile_image"
     t.boolean "requires_approval", default: false
+    t.boolean "restricted", default: false, null: false
     t.text "rules_html"
     t.text "rules_markdown"
     t.string "short_summary"

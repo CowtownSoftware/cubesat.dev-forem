@@ -9,7 +9,7 @@ RSpec.describe Role do
     it "contains the correct values" do
       expected_roles = %w[
         admin base_subscriber impending_base_subscriber_cancellation codeland_admin comment_suspended limited podcast_admin
-        restricted_liquid_tag single_resource_admin super_admin support_admin suspended spam tag_moderator tech_admin
+        restricted_liquid_tag single_resource_admin super_admin support_admin suspended spam tag_moderator tag_contributor tech_admin
         trusted warned creator super_moderator subforem_moderator community_leader_level_1 community_leader_level_2
       ]
       expect(described_class::ROLES).to match_array(expected_roles)
