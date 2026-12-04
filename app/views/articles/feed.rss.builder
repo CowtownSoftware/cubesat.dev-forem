@@ -57,7 +57,7 @@ xml.rss(:version => "2.0",
                        end
         xml.link article_link
         xml.guid article_link
-        xml.description descriptions[article.id]
+        xml.description content_access_feed_description(article, descriptions[article.id]) # cubesat.dev fork
         article.cached_tag_list_array.each do |tag_name|
           xml.category tag_name
         end

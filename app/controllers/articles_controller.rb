@@ -364,7 +364,8 @@ class ArticlesController < ApplicationController
     allowed_attributes = MarkdownProcessor::AllowedAttributes::FEED
     scrubber = FeedMarkdownScrubber.new
 
-    if request.format.rss? && ForemNative.available? &&
+    # cubesat.dev fork: the native serializer can't swap in snippets for gated posts.
+    if request.format.rss? && ForemNative.available? && !ContentAccess.active? &&
         (xml = serialize_rss_feed_natively(allowed_tags: allowed_tags, allowed_attributes: allowed_attributes,
                                            scrubber: scrubber))
       render plain: xml, content_type: "application/xml"

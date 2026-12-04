@@ -46,7 +46,8 @@ module Search
       sort_by: DEFAULT_SORT_BY,
       sort_direction: DEFAULT_SORT_DIRECTION,
       term: nil,
-      format: :hash
+      format: :hash,
+      reader: ContentAccess::NO_READER_FILTER # cubesat.dev fork
     )
       sort_by ||= DEFAULT_SORT_BY
       # The UI and serializer rename created_at (the actual DB column name) to
@@ -68,6 +69,7 @@ module Search
         )
         .joins("join articles on articles.id = comments.commentable_id")
         .where("articles.published": true)
+      relation = relation.merge(::Article.readable_by(reader)) unless reader == ContentAccess::NO_READER_FILTER
 
       has_highlight = term.present?
       relation = relation.search_comments(term).with_pg_search_highlight if has_highlight

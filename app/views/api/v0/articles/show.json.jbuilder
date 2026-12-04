@@ -7,8 +7,13 @@ json.partial! "article", article: @article
 json.tag_list @article.cached_tag_list
 json.tags @article.cached_tag_list_array
 
-json.body_html @article.processed_html
-json.body_markdown @article.body_markdown
+if @content_locked # cubesat.dev fork: members-only post, see FORK.md
+  json.body_html ContentAccess.snippet_html(@article)
+  json.body_markdown ContentAccess.snippet_text(@article)
+else
+  json.body_html @article.processed_html
+  json.body_markdown @article.body_markdown
+end
 
 json.partial! "api/v0/shared/user", user: @article.user
 

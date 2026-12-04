@@ -9,9 +9,11 @@ module Search
       sort_direction: nil,
       page: nil,
       per_page: nil,
-      format: :hash
+      format: :hash,
+      reader: ContentAccess::NO_READER_FILTER # cubesat.dev fork
     )
       relation = Homepage::ArticlesQuery.call(user_id: user_id, page: page, per_page: per_page)
+      relation = relation.readable_by(reader) unless reader == ContentAccess::NO_READER_FILTER
 
       relation = relation.search_articles(term) if term.present?
 

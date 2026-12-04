@@ -41,6 +41,7 @@ module Stories
         record.cached_user,
         record.cached_organization,
         I18n.locale,
+        *("no-comments" if record.try(:content_access_comments_hidden)), # cubesat.dev fork
       ].join("-")
     end
 

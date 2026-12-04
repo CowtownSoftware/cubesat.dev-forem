@@ -28,6 +28,7 @@ module Stories
       preload_additional_subforem_settings
 
       add_pinned_article
+      hide_locked_comment_previews # cubesat.dev fork
       preload_feed_associations
 
       # Add edge cache headers for signed out users only
@@ -67,6 +68,23 @@ module Stories
                  end
 
       [feed_key, *@stories.map(&:record_key)].compact
+    end
+
+    # cubesat.dev fork: comments on members-only posts are members-only, so the feed
+    # shows no comment previews for them. See FORK.md.
+    def hide_locked_comment_previews
+      locked = ContentAccess.locked_ids(@stories, current_user)
+      return if locked.empty?
+
+      @stories.each do |story|
+        record = ContentAccess.unwrap(story)
+        next unless locked.include?(record.id)
+
+        record.content_access_comments_hidden = true
+        association = record.association(@comments_variant.to_sym)
+        association.target = []
+        association.loaded!
+      end
     end
 
     def add_pinned_article
@@ -332,7 +350,8 @@ module Stories
 
     def story_cache_key(rec, vc, digest_path)
       raw_key = ["article", rec.id, rec.updated_at, rec.edited_at, rec.last_comment_at, rec.public_reactions_count,
-                 rec.favorited_by_user_id, rec.cached_user, rec.cached_organization, I18n.locale].join("-")
+                 rec.favorited_by_user_id, rec.cached_user, rec.cached_organization, I18n.locale,
+                 *("no-comments" if rec.content_access_comments_hidden)].join("-") # cubesat.dev fork
       ActiveSupport::Cache.expand_cache_key(
         combined_fragment_cache_key(vc.cache_fragment_name(raw_key, digest_path: digest_path)), :jbuilder
       )

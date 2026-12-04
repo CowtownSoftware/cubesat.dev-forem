@@ -143,6 +143,7 @@ class SearchController < ApplicationController
           sort_direction: feed_params[:sort_direction],
           term: feed_params[:search_fields],
           format: :json,
+          reader: current_user, # cubesat.dev fork
         )
       elsif class_name.Organization?
         Search::Organization.search_documents(
@@ -230,6 +231,7 @@ class SearchController < ApplicationController
       page: feed_params[:page],
       per_page: feed_params[:per_page],
       format: format,
+      reader: current_user, # cubesat.dev fork
     )
   end
 

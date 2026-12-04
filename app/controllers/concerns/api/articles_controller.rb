@@ -110,7 +110,7 @@ module Api
     end
 
     def show
-      if native_show_serializable?
+      if native_show_serializable? && !ContentAccess.active? # cubesat.dev fork: gated bodies render through jbuilder
         row = Article.published.from_subforem
           .where(id: params[:id])
           .pick(*SHOW_PLUCK_COLUMNS)
@@ -128,7 +128,7 @@ module Api
     end
 
     def show_by_slug
-      if native_serialization_supported?
+      if native_serialization_supported? && !ContentAccess.active? # cubesat.dev fork
         row = Article.published.from_subforem
           .where(path: "/#{params[:username]}/#{params[:slug]}")
           .pick(*SHOW_PLUCK_COLUMNS)
@@ -217,6 +217,8 @@ module Api
       # the existing index endpoint. There are some experiments which we want to conduct which I think makes sense on
       # a new endpoint rather than an existing one. We may want to refactor the index one in the future.
       articles = Articles::ApiSearchQuery.call(params)
+      # cubesat.dev fork: search matches body text, so only search posts the reader can read.
+      articles = articles.readable_by(content_access_reader) if ContentAccess.active?
 
       if native_index_serializable?(articles)
         rows = articles.except(:includes).pluck(*INDEX_PLUCK_COLUMNS)
@@ -278,6 +280,7 @@ module Api
         .decorate
 
       set_surrogate_key_header @article.record_key
+      apply_content_access(@article) # cubesat.dev fork
     end
 
     def legacy_show_by_slug
@@ -288,6 +291,7 @@ module Api
         .decorate
 
       set_surrogate_key_header @article.record_key
+      apply_content_access(@article) # cubesat.dev fork
       render "show"
     end
 

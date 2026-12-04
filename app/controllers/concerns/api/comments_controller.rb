@@ -43,6 +43,7 @@ module Api
 
     def index
       commentable = find_commentable
+      return render_content_locked_comments if content_locked?(commentable) # cubesat.dev fork
 
       if native_serializable_request?
         root_offset, root_limit = pagination_bounds
@@ -69,6 +70,10 @@ module Api
 
     def show
       comment_id = params[:id].to_i(26)
+      # cubesat.dev fork: comments on a members-only post are members-only too.
+      commentable = Comment.find_by(id: comment_id)&.commentable
+      raise ActiveRecord::RecordNotFound if content_locked?(commentable)
+
       if native_serializable_request?
         rows = Comment.subtree_of(comment_id).order(:id).pluck(*COMMENT_PLUCK_COLUMNS)
         serialized = serialize_comments_natively(rows, single_root: true)
@@ -97,6 +102,13 @@ module Api
     end
 
     private
+
+    # cubesat.dev fork: see FORK.md.
+    def render_content_locked_comments
+      unset_cache_control_headers
+      response.headers["Cache-Control"] = "private, no-store"
+      render json: []
+    end
 
     def find_commentable
       if params[:a_id]
