@@ -69,7 +69,7 @@
   <% end %>
 <% end %>
 
-    <% if @article.type_of == "fullscreen_embed" %>
+    <% if @article.type_of == "fullscreen_embed" && !@content_locked %><%# cubesat.dev fork %>
       <%= render "articles/fullscreen_embed" %>
       <%= render "moderations/modals/mark_spam_post_modal" if user_signed_in? %>
 <% else %>
@@ -252,6 +252,9 @@
                 data-cue-close-label="<%= t("views.articles.comment_cue.close") %>"
               <% end %>
               id="article-body">
+              <% if @content_locked %><%# cubesat.dev fork, see FORK.md %>
+                <%= render "content_access/locked_article", article: @article %>
+              <% else %>
               <% article_body_html = @article.processed_html_final %>
               <% if @article.type_of == "status" && article_body_html.present? %>
                 <% if user_signed_in? %>
@@ -265,6 +268,7 @@
                 <% end %>
               <% else %>
                 <%= article_body_html.html_safe %>
+              <% end %>
               <% end %>
             </div>
 
@@ -286,7 +290,7 @@
               <% end %>
             <% end %>
           </div>
-          <%= render "articles/full_comment_area" %>
+          <%= render "articles/full_comment_area" unless @content_locked %>
 
         </article>
 

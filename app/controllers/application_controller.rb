@@ -34,6 +34,7 @@ class ApplicationController < ActionController::Base
   include Pundit::Authorization
   include CachingHeaders
   include AgentPageRenderable
+  include ContentAccessGate # cubesat.dev fork, see FORK.md
   include ImageUploads
   include DevelopmentDependencyChecks if Rails.env.development?
   include Devise::Controllers::Rememberable

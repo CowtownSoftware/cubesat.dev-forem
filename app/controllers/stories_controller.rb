@@ -534,7 +534,9 @@ class StoriesController < ApplicationController
     redirect_article_to_custom_domain_if_needed
     return if performed?
 
-    if agent_page_request?
+    apply_content_access(@article) # cubesat.dev fork, see FORK.md
+
+    if agent_page_request? && !@content_locked
       return render_agent_page(
         AgentPages::Builders::ArticleBuilder.build(
           article: @article,
@@ -928,6 +930,7 @@ class StoriesController < ApplicationController
 
     # Add discussion forum structured data if article has comments
     return json_ld unless @comments_count.positive?
+    return json_ld if content_locked?(@article) # cubesat.dev fork: no body or comments for gated posts
 
     # Add main discussion forum posting for the article
     json_ld[:mainEntity] = {

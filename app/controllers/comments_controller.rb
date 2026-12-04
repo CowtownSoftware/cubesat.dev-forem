@@ -46,6 +46,7 @@ class CommentsController < ApplicationController
       set_commentable
       @discussion_lock = @commentable.discussion_lock if @commentable.is_a?(Article)
       not_found unless comment_should_be_visible?
+      return if redirect_if_content_locked(@commentable) # cubesat.dev fork, see FORK.md
     end
 
     @commentable_type = @commentable.class.name if @commentable
