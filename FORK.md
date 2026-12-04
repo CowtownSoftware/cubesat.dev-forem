@@ -25,6 +25,40 @@ This branch is upstream [forem/forem](https://github.com/forem/forem) plus the c
 - Vendored nokogiri 1.13.2 gems.
 - The Docker Hub workflow for `main-sujanstha`, replaced by `cubesat-image.yml`.
 
+## Content access (members-only posts)
+
+Lets the site be public while full posts stay members-only. Visitors see the first paragraphs and a sign-up prompt. Nothing changes until the `content_access` feature flag is on and the site is public (Config, "public" setting). Admins manage it at Admin, Content manager, Content access, on each post's admin page, and on each tag's admin page.
+
+How it decides:
+
+- Every article stores `access_level`: `public`, `members` or `subscribers`.
+- A per-post override wins. Otherwise the most open matching rule (by tag, author or organization) wins. Otherwise the site default (`members`).
+- Readers: signed out is public, any member is members, admins and `base_subscriber` are subscribers. Authors, co-authors, admins and super moderators can always read.
+- A tag can be restricted. Then only admins, its moderators, members with the `tag_contributor` role on it, and the roles the admin ticks can add it to a post.
+
+What a reader below the post's level gets: the snippet on the page, no comments, no JSON-LD body, the snippet in RSS and the API, no match in search, and no comment previews in the home feed. Gated pages are sent with `Cache-Control: private, no-store`. `spec/requests/content_access/leak_spec.rb` checks every path; add new ways of reading posts to it.
+
+New files: `app/models/content_access.rb`, `app/models/content_access/`, `app/models/content_access_rule.rb`, `app/models/settings/content_access_defaults.rb`, `app/workers/content_access/`, `app/controllers/concerns/content_access_gate.rb`, `app/helpers/content_access_helper.rb`, `app/controllers/admin/content_access_rules_controller.rb`, `app/controllers/admin/tags/{content_access,contributors}_controller.rb`, `app/views/content_access/`, `app/views/admin/content_access/`, `app/views/admin/content_access_rules/`, three migrations dated 20261205, and specs under `spec/models/content_access_spec.rb`, `spec/requests/content_access/` and `spec/requests/admin/content_access_spec.rb`.
+
+Changes to upstream files:
+
+| File | Change |
+| --- | --- |
+| `app/models/article.rb` | Includes `ContentAccess::ArticleAccess`. |
+| `app/models/role.rb`, `spec/models/role_spec.rb` | Adds the `tag_contributor` role. |
+| `db/schema.rb` | The new columns and tables. |
+| `app/controllers/application_controller.rb` | Includes `ContentAccessGate`. |
+| `app/controllers/stories_controller.rb` | Gates the article page, the agent view and the JSON-LD body. |
+| `app/views/articles/show.html.erb` | Renders the snippet and hides comments when locked. |
+| `app/controllers/comments_controller.rb` | Comment pages of a locked post redirect to the post. |
+| `app/controllers/articles_controller.rb`, `app/views/articles/feed.rss.builder` | RSS uses the snippet; skips the native serializer while the feature is active. |
+| `app/controllers/concerns/api/articles_controller.rb`, `app/views/api/v{0,1}/articles/show.json.jbuilder` | API show returns the snippet to readers below the level; search only returns readable posts. |
+| `app/controllers/concerns/api/comments_controller.rb` | No comments for a locked post. |
+| `app/controllers/search_controller.rb`, `app/services/search/{article,comment}.rb` | Search takes a `reader:` and filters by it. |
+| `app/controllers/stories/feeds_controller.rb`, `app/services/stories/feed_serializer.rb` | Drops comment previews for locked posts and keeps their cache entries apart. |
+| `app/controllers/admin/articles_controller.rb`, `app/views/admin/articles/_article_item.html.erb` | Per-post override. |
+| `app/views/admin/tags/edit.html.erb`, `config/routes/admin.rb`, `app/models/admin_menu.rb` | Admin pages and menu entry. |
+
 ## Updating from upstream
 
 ```bash
