@@ -26,16 +26,27 @@ class Follow < ApplicationRecord
   scope :follower_organization, ->(id) { where(follower_id: id, followable_type: "Organization") }
   scope :follower_podcast, ->(id) { where(follower_id: id, followable_type: "Podcast") }
   scope :follower_tag, ->(id) { where(follower_id: id, followable_type: "ActsAsTaggableOn::Tag") }
+  scope :follower_subforem, ->(id) { where(follower_id: id, followable_type: "Subforem") }
 
-  # Follows from users who don't have suspended or spam role
+  # Follows from users who don't have suspended or spam role.
+  # Joining on `roles.id = (users_roles.role_id + 0)` prevents PostgreSQL from driving
+  # the anti-join via `index_users_roles_on_role_id` (which scans all suspended/spam
+  # rows when `roles.id` is unknown at plan time) and forces per-follower index-only
+  # lookups on `index_users_roles_on_user_id_and_role_id` followed by `roles_pkey`.
   scope :non_suspended, lambda { |followable_type, followable_id|
     joins("INNER JOIN users ON users.id = follows.follower_id")
-      .joins("LEFT JOIN users_roles ON users_roles.user_id = users.id")
-      .joins("LEFT JOIN roles ON roles.id = users_roles.role_id")
-      .where(followable_type: followable_type, followable_id: followable_id)
-      .where("follows.follower_type = 'User'")
-      .where("roles.name NOT IN (?) OR roles.name IS NULL", %w[suspended spam])
-      .distinct
+      .where(followable_type: followable_type, followable_id: followable_id, follower_type: "User")
+      .where(<<~SQL.squish, %w[suspended spam])
+        NOT EXISTS (
+          SELECT 1
+          FROM users_roles
+          INNER JOIN roles ON roles.id = (users_roles.role_id + 0)
+          WHERE users_roles.user_id = follows.follower_id
+            AND roles.name IN (?)
+            AND roles.resource_type IS NULL
+            AND roles.resource_id IS NULL
+        )
+      SQL
   }
 
   counter_culture :follower, column_name: proc { |follow| COUNTER_CULTURE_COLUMN_NAME_BY_TYPE[follow.followable_type] },
@@ -43,6 +54,8 @@ class Follow < ApplicationRecord
   before_save :calculate_points
   after_create :send_email_notification
   after_save :touch_follower
+  after_create_commit :update_user_activities
+  after_destroy :update_user_activities
 
   validates :blocked, inclusion: { in: [true, false] }
   validates :followable_type, presence: true
@@ -68,5 +81,9 @@ class Follow < ApplicationRecord
     return unless followable.instance_of?(User) && followable.email?
 
     Follows::SendEmailNotificationWorker.perform_async(id)
+  end
+
+  def update_user_activities
+    UserActivity.find_or_create_by(user_id: follower_id).set_activity!
   end
 end

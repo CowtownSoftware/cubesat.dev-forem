@@ -53,7 +53,7 @@ class ReactionHandler
   private
 
   def destroy_contradictory_mod_reactions
-    return unless ReactionCategory[category].privileged?
+    return unless ReactionCategory[category]&.privileged?
 
     reactions = Reaction.contradictory_mod_reactions(
       category: category,
@@ -67,18 +67,28 @@ class ReactionHandler
   end
 
   def destroy_reaction(reaction)
-    reaction.destroy
-    sink_articles(reaction)
-    send_notifications_without_delay(reaction)
+    destroyed_reaction = Reaction.transaction do
+      locked = Reaction.lock.find_by(id: reaction.id)
+      next unless locked
+
+      locked.destroy
+      locked
+    end
+
+    return unless destroyed_reaction
+
+    sink_articles(destroyed_reaction)
+    send_notifications_without_delay(destroyed_reaction)
+    destroyed_reaction
   end
 
   def existing_reaction
-    @existing_reaction ||= Reaction.where(
-      user_id: current_user.id,
-      reactable_id: reactable_id,
-      reactable_type: reactable_type,
-      category: category,
-    ).first
+  @existing_reaction ||= Reaction.where(
+    user_id: current_user.id,
+    reactable_id: reactable_id,
+    reactable_type: reactable_type,
+    category: category,
+  ).first
   end
 
   def create_new_reaction
@@ -112,21 +122,21 @@ class ReactionHandler
 
   def build_reaction(category)
     create_params = {
-      user_id: current_user.id,
+      user: current_user,
       reactable_id: reactable_id,
       reactable_type: reactable_type,
       category: category
     }
-    if (current_user&.any_admin? || current_user&.super_moderator?) &&
-        ReactionCategory[category].negative?
+    if category && ReactionCategory[category]&.negative? &&
+        (current_user&.any_admin? || current_user&.super_moderator?)
       create_params[:status] = "confirmed"
     end
     Reaction.new(create_params)
   end
 
   def handle_existing_reaction
-    destroy_reaction(existing_reaction)
-    log_audit(existing_reaction)
+    locked_reaction = destroy_reaction(existing_reaction)
+    log_audit(locked_reaction) if locked_reaction
     result(existing_reaction, "destroy")
   end
 
@@ -151,6 +161,8 @@ class ReactionHandler
   end
 
   def send_notifications(reaction)
+    return if reaction.skip_notification_for?(nil)
+
     Notification.send_reaction_notification(reaction, reaction.target_user)
     return unless reaction.reaction_on_organization_article?
 
@@ -158,6 +170,8 @@ class ReactionHandler
   end
 
   def send_notifications_without_delay(reaction)
+    return if reaction.skip_notification_for?(nil)
+
     Notification.send_reaction_notification_without_delay(reaction, reaction.target_user)
     return unless reaction.reaction_on_organization_article?
 

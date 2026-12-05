@@ -63,9 +63,6 @@ class UsersController < ApplicationController
         format.html { redirect_to "/settings/#{@tab}" }
       end
     else
-      Honeycomb.add_field("error", @user.errors.messages.compact_blank)
-      Honeycomb.add_field("errored", true)
-
       error_message = @user.errors.full_messages.join(", ")
 
       respond_to do |format|
@@ -110,7 +107,7 @@ class UsersController < ApplicationController
       redirect_to sign_up_path and return
     end
 
-    destroy_token = Rails.cache.read("user-destroy-token-#{@user.id}")
+    destroy_token = Rails.cache.read("user-destroy-token-#{@user.id}", local_cache: false)
 
     if destroy_token.blank?
       flash[:settings_notice] = I18n.t("users_controller.token_expired")
@@ -127,6 +124,7 @@ class UsersController < ApplicationController
     set_current_tab("account")
     if @user.email?
       Users::DeleteWorker.perform_async(@user.id)
+      Authentication::AuthToken.revoke_for_user!(@user.id)
       sign_out @user
       flash[:global_notice] = I18n.t("users_controller.deletion_scheduled")
       redirect_to new_user_registration_path
@@ -174,35 +172,35 @@ class UsersController < ApplicationController
 
   def join_org
     authorize User
-    if (@organization = Organization.find_by(secret: params[:org_secret].strip))
+    secret = params[:org_secret].is_a?(String) ? params[:org_secret].strip : nil
+    if secret.present? && (@organization = Organization.find_by(secret: secret))
       OrganizationMembership.create(user_id: current_user.id, organization_id: @organization.id, type_of_user: "member")
       flash[:settings_notice] =
         I18n.t("users_controller.joined_org", organization_name: @organization.name)
-      redirect_to "/settings/organization/#{@organization.id}"
     else
       flash[:error] = I18n.t("users_controller.invalid_secret")
-      redirect_to "/settings/organization/new"
     end
+    redirect_to "/settings/organization"
   end
 
   def leave_org
     org = Organization.find_by(id: params[:organization_id])
     authorize org
-    OrganizationMembership.find_by(organization_id: org.id, user_id: current_user.id)&.delete
+    OrganizationMembership.find_by(organization_id: org.id, user_id: current_user.id)&.destroy
     flash[:settings_notice] = I18n.t("users_controller.left_org")
-    redirect_to "/settings/organization/new"
+    redirect_to "/settings/organization"
   end
 
   def add_org_admin
     adminable = User.find(params[:user_id])
     org = Organization.find_by(id: params[:organization_id])
+    membership = OrganizationMembership.active.find_by(user_id: adminable.id, organization_id: org&.id)
 
-    not_authorized unless current_user.org_admin?(org) && OrganizationMembership.exists?(user: adminable,
-                                                                                         organization: org)
+    not_authorized unless current_user.org_admin?(org) && membership
 
-    OrganizationMembership.find_by(user_id: adminable.id, organization_id: org.id).update(type_of_user: "admin")
+    membership.update(type_of_user: "admin")
     flash[:settings_notice] = I18n.t("users_controller.added_admin", name: adminable.name)
-    redirect_to "/settings/organization/#{org.id}"
+    redirect_to organization_settings_path(org.slug)
   end
 
   def remove_org_admin
@@ -213,7 +211,7 @@ class UsersController < ApplicationController
 
     OrganizationMembership.find_by(user_id: unadminable.id, organization_id: org.id).update(type_of_user: "member")
     flash[:settings_notice] = I18n.t("users_controller.removed_admin", name: unadminable.name)
-    redirect_to "/settings/organization/#{org.id}"
+    redirect_to organization_settings_path(org.slug)
   end
 
   def remove_from_org
@@ -223,9 +221,10 @@ class UsersController < ApplicationController
 
     not_authorized unless current_user.org_admin?(org) && removable_org_membership
 
-    removable_org_membership.delete
+    # destroy (not delete) so a withdrawn invitation's notification is cleaned up too
+    removable_org_membership.destroy
     flash[:settings_notice] = I18n.t("users_controller.removed_member", name: removable.name)
-    redirect_to "/settings/organization/#{org.id}"
+    redirect_to organization_settings_path(org.slug)
   end
 
   def signout_confirm; end
@@ -252,6 +251,9 @@ class UsersController < ApplicationController
     set_current_tab("account")
 
     if @user.update_with_password(password_params)
+      bypass_sign_in(@user)
+      remember_me(@user) if cookies[:remember_user_token].present?
+      flash[:settings_notice] = I18n.t("devise.passwords.updated_not_active")
       redirect_to user_settings_path(@tab)
     else
       Honeycomb.add_field("error", @user.errors.messages.compact_blank)
@@ -277,13 +279,19 @@ class UsersController < ApplicationController
       when :put
         manager = Moderator::ManageActivityAndRoles.new(admin: @current_user, user: @target_user, user_params: {})
         manager.handle_user_status("Spam", "Mark as Spam from user profile")
-        payload = { action: "mark_as_spam", target_user_id: params[:id] }
-        Audit::Logger.log(:admin, @current_user, payload)
+        Audit::Logger.log(:moderator, @current_user, {
+                            "action" => "add_spam_role_to_user",
+                            "controller" => params[:controller],
+                            "target_user_id" => @target_user.id
+                          })
       when :delete
         manager = Moderator::ManageActivityAndRoles.new(admin: @current_user, user: @target_user, user_params: {})
         manager.handle_user_status("Good standing", "Set in good standing from user profile")
-        payload = { action: "remove_spam_role_from_user", target_user_id: params[:id] }
-        Audit::Logger.log(:admin, @current_user, payload)
+        Audit::Logger.log(:moderator, @current_user, {
+                            "action" => "remove_spam_role_from_user",
+                            "controller" => params[:controller],
+                            "target_user_id" => @target_user.id
+                          })
       else
         render json, status: :method_not_allowed
       end
@@ -300,17 +308,8 @@ class UsersController < ApplicationController
   private
 
   def handle_organization_tab
-    @organizations = @current_user.organizations.order(name: :asc)
-    if params[:org_id] == "new" || (params[:org_id].blank? && @organizations.empty?)
-      @organization = Organization.new
-    elsif params[:org_id].blank? || params[:org_id].match?(/\d/)
-      @organization = Organization.find_by(id: params[:org_id]) || @organizations.first
-      authorize @organization, :part_of_org?
-
-      @org_organization_memberships = @organization.organization_memberships.includes(:user)
-      @organization_membership = OrganizationMembership.find_by(user_id: current_user.id,
-                                                                organization_id: @organization.id)
-    end
+    @organizations = @current_user.member_organizations.order(name: :asc)
+    @organization = Organization.new
   end
 
   def handle_integrations_tab
@@ -349,7 +348,7 @@ class UsersController < ApplicationController
   end
 
   def destroy_request_in_progress?
-    Rails.cache.exist?("user-destroy-token-#{@user.id}")
+    Rails.cache.exist?("user-destroy-token-#{@user.id}", local_cache: false)
   end
 
   def import_articles_from_feed(user)

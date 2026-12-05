@@ -32,12 +32,17 @@ class Tag < ActsAsTaggableOn::Tag
   include StringAttributeCleaner.nullify_blanks_for(:alias_for)
   ALLOWED_CATEGORIES = %w[uncategorized language library tool site_mechanic location subcommunity].freeze
   HEX_COLOR_REGEXP = /\A#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})\z/
+  SUPPORTED_TAGS_SURROGATE_KEY = "supported_tags".freeze
   ATTRIBUTES_FOR_SERIALIZATION = %i[id name bg_color_hex text_color_hex short_summary badge_id].freeze
+  # tags.hotness_score is a 4-byte integer column
+  HOTNESS_SCORE_RANGE = (-(2**31)..((2**31) - 1))
 
   belongs_to :badge, optional: true
 
   has_many :articles, through: :taggings, source: :taggable, source_type: "Article"
   has_many :billboards, class_name: "Billboard", through: :taggings, source: :taggable, source_type: "Billboard"
+  has_many :subforem_relationships, class_name: "TagSubforemRelationship", dependent: :destroy
+  has_many :trends, dependent: :nullify
 
   mount_uploader :profile_image, ProfileImageUploader
   mount_uploader :social_image, ProfileImageUploader
@@ -58,6 +63,8 @@ class Tag < ActsAsTaggableOn::Tag
 
   after_save :update_suggested_tags, if: :saved_change_to_suggested?
   after_commit :bust_cache
+  after_commit :purge_tag_lists, on: :create
+  after_commit :resolve_pending_liquid_embed_references, on: :create
 
   # @note Even though we have a data migration script (see further
   #       comments below), as of <2022-01-04 Tue> we had 5 tags where
@@ -83,12 +90,28 @@ class Tag < ActsAsTaggableOn::Tag
 
   scope :eager_load_serialized_data, -> {}
   scope :supported, -> { where(supported: true) }
+  scope :from_subforem, lambda { |subforem_id = nil|
+    return where(supported: true) if Subforem.disabled_by_env?
+
+    subforem_id ||= RequestStore.store[:subforem_id]
+    # Include subforem_relationships and return tags that are in that relationship
+    if subforem_id.present? && subforem_id == RequestStore.store[:root_subforem_id]
+      # No additional conditions; just return the current scope
+      where(supported: true)
+    elsif subforem_id.present?
+      joins(:subforem_relationships)
+        .where(subforem_relationships: { subforem_id: subforem_id })
+    else
+      # No subforem_id provided, so return all tags
+      where(supported: true)
+    end
+  }
 
   scope :suggested_for_onboarding, -> { where(suggested: true) }
 
-  # possible social previews templates for articles with a particular tag
-  def self.social_preview_templates
-    Rails.root.join("app/views/social_previews/articles").children.map { |ch| File.basename(ch, ".html.erb") }
+  # Purges the edge-cached list of supported tags (e.g. /api/tags/supported).
+  def self.purge_supported_tags
+    EdgeCache::PurgeByKey.call(SUPPORTED_TAGS_SURROGATE_KEY)
   end
 
   def self.valid_categories
@@ -104,6 +127,14 @@ class Tag < ActsAsTaggableOn::Tag
 
   def self.find_preferred_alias_for(word)
     find_by(name: word.downcase)&.alias_for.presence || word.downcase
+  end
+
+  def self.find_preferred_aliases_for(words)
+    return [] if words.blank?
+
+    downcased = words.map(&:downcase)
+    aliases = where(name: downcased).where.not(alias_for: [nil, ""]).pluck(:name, :alias_for).to_h
+    downcased.map { |word| aliases[word] || word }
   end
 
   # While this non-end user facing flag is "in play", our goal is to say that when it's "false"
@@ -169,6 +200,21 @@ class Tag < ActsAsTaggableOn::Tag
       .order(hotness_score: :desc)
   end
 
+  # Same tags as `Tag.with_role(:tag_moderator, user)`, but avoids rolify's
+  # `roles.resource_id IS NULL OR roles.resource_id = tags.id` join condition,
+  # which forces a sequential scan of the whole tags table.  We only fall back
+  # to rolify when the user holds a class-wide (resource_id IS NULL) role, since
+  # that grants every tag.
+  #
+  # @param user [User]
+  # @return [ActiveRecord::Relation<Tag>]
+  def self.moderated_by(user)
+    roles = user.roles.where(name: "tag_moderator", resource_type: "Tag")
+    return with_role(:tag_moderator, user) if roles.exists?(resource_id: nil)
+
+    where(id: roles.select(:resource_id))
+  end
+
   # returns the tags that are followed by the user
   # @param user [User] the user to check
   # @param points [Range] the range of explicit points to check for (default is 0 (including 0) to infinity)
@@ -199,8 +245,17 @@ class Tag < ActsAsTaggableOn::Tag
     submission_template&.gsub("PARAM_0", param_0)
   end
 
+  def tag_moderators
+    role_ids = Role.where(name: "tag_moderator", resource_type: "Tag", resource_id: [nil, id])
+      .or(Role.where(name: "tag_moderator", resource_type: nil, resource_id: nil))
+      .ids
+    return User.none if role_ids.empty?
+
+    User.where(id: UserRole.where(role_id: role_ids).select(:user_id))
+  end
+
   def tag_moderator_ids
-    User.with_role(:tag_moderator, self).order(id: :asc).ids
+    tag_moderators.order(id: :asc).ids
   end
 
   def validate_name
@@ -258,6 +313,7 @@ class Tag < ActsAsTaggableOn::Tag
   # @deprecated [@jeremyf] in moving towards adding the :points attribute via ActiveRecord query
   #             instantiation, this is not needed.  But it's here for later removal
   attr_writer :points
+  attr_writer :subforem_ids
 
   private
 
@@ -293,14 +349,34 @@ class Tag < ActsAsTaggableOn::Tag
       .to_a
       .first
 
-    self.hotness_score =
+    # The busiest tags (many recent articles * a large taggings_count) can
+    # exceed the integer column, which would raise ActiveModel::RangeError on
+    # save, so cap the score at the column's limits.
+    self.hotness_score = (
       score_attributes.partial_score.to_i +
       (score_attributes.article_count.to_i * ((taggings_count + 6) / 2))
+    ).clamp(HOTNESS_SCORE_RANGE)
   end
 
   def bust_cache
     Tags::BustCacheWorker.perform_async(name)
     Rails.cache.delete("view-helper-#{name}/tag_colors")
+  end
+
+  # Edge-cached tag lists (e.g. /api/tags, or a ?name= lookup that found
+  # nothing) carry only the table key, so a new tag must purge it.
+  def purge_tag_lists
+    EdgeCache::PurgeByKey.call(table_key)
+  end
+
+  def resolve_pending_liquid_embed_references
+    return if name.blank?
+
+    normalized_name = name.downcase
+    updated = LiquidEmbedReference
+      .where(tag_name: "feed", referenced_id: nil, referenced_type: [nil, "Tag"], url: [name, normalized_name].uniq)
+      .update_all(referenced_type: "Tag", referenced_id: id, url: normalized_name)
+    LiquidEmbedReference.bust_feed_targets_cache! if updated.positive?
   end
 
   def validate_alias_for
@@ -320,5 +396,13 @@ class Tag < ActsAsTaggableOn::Tag
 
   def update_suggested_tags
     Settings::General.suggested_tags = Tag.suggested_for_onboarding.pluck(:name).join(",")
+  end
+
+  def self.ransackable_attributes(auth_object = nil)
+    ["alias_for", "badge_id", "bg_color_hex", "category", "context_note_instructions", "created_at", "hotness_score", "id", "id_value", "keywords_for_search", "name", "pretty_name", "profile_image", "requires_approval", "rules_html", "rules_markdown", "short_summary", "social_image", "social_preview_template", "submission_template", "suggested", "supported", "taggings_count", "text_color_hex", "updated_at", "wiki_body_html", "wiki_body_markdown"]
+  end
+
+  def self.ransackable_associations(auth_object = nil)
+    ["badge", "articles", "billboards", "subforem_relationships", "trends"]
   end
 end

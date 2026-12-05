@@ -1,0 +1,8 @@
+<%# cubesat.dev fork: see FORK.md. Locals: f, article %>
+<% level_options = ContentAccess::LEVELS.keys.map { |level| [level.capitalize, level] } %>
+<div class="crayons-field">
+  <label for="access_override_<%= article.id %>" class="crayons-field__label">Who can read this post</label>
+  <%= f.select :access_override, level_options,
+               { include_blank: "Follow the rules (now: #{article.access_level})" },
+               { id: "access_override_#{article.id}", class: "crayons-select w-auto" } %>
+</div>

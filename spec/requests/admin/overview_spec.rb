@@ -9,27 +9,65 @@ RSpec.describe "/admin" do
   end
 
   describe "Notices" do
-    it "does not show warning if deployed at is recent" do
-      allow(ForemInstance).to receive(:deployed_at).and_return(1.day.ago)
+    it "does not show notice if deployed at is recent" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(9.days.ago)
       get admin_path
 
-      expect(response.body).not_to include("If you stay out of date for too long")
+      expect(response.body).not_to include('data-testid="deployment-drift-notice"')
     end
 
-    it "shows warning notice if deployed at is over two weeks ago" do
-      allow(ForemInstance).to receive(:deployed_at).and_return(3.weeks.ago)
+    it "shows neutral notice if deployed at is over 10 days ago" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(11.days.ago)
       get admin_path
 
+      expect(response.body).to include('data-testid="deployment-drift-notice"')
+      expect(response.body).to include("this deployment is starting to drift")
+      expect(response.body).not_to include("crayons-notice--warning")
+      expect(response.body).not_to include("crayons-notice--danger")
+    end
+
+    it "shows warning notice if deployed at is over three weeks ago" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(4.weeks.ago)
+      get admin_path
+
+      expect(response.body).to include('data-testid="deployment-drift-notice"')
       expect(response.body).to include("If you stay out of date for too long")
       expect(response.body).to include("crayons-notice--warning")
     end
 
-    it "shows danger notice if deployed at is over four weeks ago" do
-      allow(ForemInstance).to receive(:deployed_at).and_return(5.weeks.ago)
+    it "shows danger notice if deployed at is over six weeks ago" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(7.weeks.ago)
       get admin_path
 
+      expect(response.body).to include('data-testid="deployment-drift-notice"')
       expect(response.body).to include("If you stay out of date for too long")
       expect(response.body).to include("crayons-notice--danger")
+    end
+
+    it "shows major drift caution notice if deployed at is over 12 weeks ago" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(13.weeks.ago)
+      get admin_path
+
+      expect(response.body).to include('data-testid="deployment-drift-notice"')
+      expect(response.body).to include("Caution: Major deployment drift detected.")
+      expect(response.body).to include("as soon as possible")
+      expect(response.body).to include("crayons-notice--danger")
+    end
+
+    it "parses string ISO8601 timestamps from ForemInstance.deployed_at" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(4.weeks.ago.iso8601)
+      get admin_path
+
+      expect(response.body).to include('data-testid="deployment-drift-notice"')
+      expect(response.body).to include("crayons-notice--warning")
+    end
+
+    it "renders the drift notice across other admin pages" do
+      allow(ForemInstance).to receive(:deployed_at).and_return(4.weeks.ago)
+      get admin_config_path
+
+      expect(response.body).to include('data-testid="deployment-drift-notice"')
+      expect(response.body).to include("crayons-notice--warning")
     end
   end
 
@@ -52,83 +90,93 @@ RSpec.describe "/admin" do
   end
 
   describe "analytics" do
-    subject(:body) { response.body }
-
-    before do
-      Timecop.freeze("2019-04-30T12:00:00Z")
-      get admin_path
-    end
-
-    after { Timecop.return }
-
-    it { is_expected.to include("Analytics and trends") }
-    it { is_expected.to include("Yesterday") }
-
-    it "includes date", skip: "timezone-sensitive spec" do
-      expect(body).to include("Apr 23")
-    end
-
-    it "displays correct number of posts from past week", skip: "timezone-sensitive spec" do
-      create(:article, published_at: Time.current)
-      create(:article, published_at: 1.day.ago)
-      create(:article, published_at: 7.days.ago)
-      create(:article, published_at: 8.days.ago)
+    it "renders activity statistics and stats cards", :aggregate_failures do
       get admin_path
 
-      expect(body).to include "2</span> Posts"
+      expect(response.body).to include("Activity Statistics")
+      expect(response.body).to include("Published Posts")
+      expect(response.body).to include("Comments")
+      expect(response.body).to include("Public Reactions")
+      expect(response.body).to include("New Users")
+    end
+  end
+
+  describe "GET /admin/stats" do
+    it "returns stats for the past 7 days by default", :aggregate_failures do
+      # Set super_admin registered_at outside the time period
+      super_admin.update_column(:registered_at, 30.days.ago)
+
+      user = create(:user, registered_at: 10.days.ago)
+
+      article1 = create(:article, :past, past_published_at: 3.days.ago, user: user)
+      article2 = create(:article, :past, past_published_at: 5.days.ago, user: user)
+      create(:article, :past, past_published_at: 10.days.ago, user: user)
+      create(:comment, commentable: article1, created_at: 2.days.ago, user: user)
+      create(:reaction, reactable: article2, created_at: 4.days.ago, user: user)
+      create(:user, registered_at: 1.day.ago)
+
+      get admin_stats_path
+
+      expect(response).to have_http_status(:ok)
+      json = response.parsed_body
+      expect(json["published_posts"]).to eq(2)
+      expect(json["comments"]).to eq(1)
+      expect(json["public_reactions"]).to eq(1)
+      expect(json["new_users"]).to eq(1)
+      expect(json["period"]).to eq(7)
     end
 
-    it "displays correct number of comments from past week" do
-      create(:comment, created_at: Time.current)
-      create(:comment, created_at: 1.day.ago)
-      create(:comment, created_at: 8.days.ago)
-      get admin_path
+    it "returns stats for the past 30 days when specified", :aggregate_failures do
+      create(:article, :past, past_published_at: 15.days.ago, user: super_admin)
+      create(:article, :past, past_published_at: 5.days.ago, user: super_admin)
+      create(:article, :past, past_published_at: 35.days.ago, user: super_admin)
 
-      expect(body).to include "1</span> Comments"
+      get admin_stats_path, params: { period: 30 }
+
+      expect(response).to have_http_status(:ok)
+      json = response.parsed_body
+      expect(json["published_posts"]).to eq(2)
+      expect(json["period"]).to eq(30)
     end
 
-    it "displays correct number of reactions from past week" do
-      create(:reaction, created_at: Time.current)
-      create(:reaction, created_at: 3.days.ago)
-      create(:reaction, created_at: 2.weeks.ago)
-      get admin_path
+    it "returns stats for the past 90 days when specified", :aggregate_failures do
+      create(:article, :past, past_published_at: 50.days.ago, user: super_admin)
+      create(:article, :past, past_published_at: 5.days.ago, user: super_admin)
+      create(:article, :past, past_published_at: 100.days.ago, user: super_admin)
 
-      expect(body).to include "1</span> Reaction"
+      get admin_stats_path, params: { period: 90 }
+
+      expect(response).to have_http_status(:ok)
+      json = response.parsed_body
+      expect(json["published_posts"]).to eq(2)
+      expect(json["period"]).to eq(90)
     end
 
-    it "displays correct number of new members from past week" do
-      create(:user, registered_at: Time.current)
-      create(:user, registered_at: 2.days.ago)
-      create(:user, registered_at: 10.days.ago)
-      get admin_path
+    it "defaults to 7 days for invalid period values", :aggregate_failures do
+      get admin_stats_path, params: { period: 999 }
 
-      expect(body).to include "1</span> New members"
+      expect(response).to have_http_status(:ok)
+      json = response.parsed_body
+      expect(json["period"]).to eq(7)
     end
 
-    it "does not display data from previous weeks", :aggregate_failures do
-      create(:article, :past, past_published_at: 8.days.ago)
-      create(:comment, created_at: 2.weeks.ago)
-      create(:reaction, created_at: 1.month.ago)
-      create(:user, registered_at: 10.days.ago)
-      get admin_path
+    it "caches stats per period to avoid repeating aggregate count queries", :aggregate_failures do
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      stats_service = instance_double(Admin::StatsData, call: {
+                                        published_posts: 4,
+                                        comments: 9,
+                                        public_reactions: 12,
+                                        new_users: 3,
+                                        period: 7
+                                      })
+      allow(Admin::StatsData).to receive(:new).with(7).and_return(stats_service)
 
-      expect(body).to include "0</span> Posts"
-      expect(body).to include "0</span> Comments"
-      expect(body).to include "0</span> Reactions"
-      expect(body).to include "0</span> New members"
-    end
+      get admin_stats_path
+      get admin_stats_path
 
-    it "does not display data from today", :aggregate_failures do
-      create(:article, published_at: Time.current)
-      create(:comment, created_at: Time.current)
-      create(:reaction, created_at: Time.current)
-      create(:user, registered_at: Time.current)
-      get admin_path
-
-      expect(body).to include "0</span> Posts"
-      expect(body).to include "0</span> Comments"
-      expect(body).to include "0</span> Reactions"
-      expect(body).to include "0</span> New members"
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body["published_posts"]).to eq(4)
+      expect(Admin::StatsData).to have_received(:new).with(7).once
     end
   end
 end

@@ -21,7 +21,7 @@ RSpec.describe AdminMenu do
           .detect { |ch| ch.name == "badges" }
       end
 
-      it { is_expected.to eq(badges_node) }
+      it { is_expected.to eq(badges_node) } 
     end
   end
 
@@ -45,8 +45,16 @@ RSpec.describe AdminMenu do
     it { is_expected.to be_visible }
   end
 
-  describe "scope :content_managers's spaces item" do
-    subject(:spaces) { content_manager.children.detect { |child| child.name == "spaces" } }
+  describe "scope :content_managers's user queries item" do
+    subject(:user_queries) { content_manager.children.detect { |child| child.name == "user queries" } }
+
+    let(:content_manager) { described_class.navigation_items.fetch(:content_manager) }
+
+    it { is_expected.to be_visible }
+  end
+
+  describe "scope :content_managers's audience segments item" do
+    subject(:audience_segments) { content_manager.children.detect { |child| child.name == "audience segments" } }
 
     let(:content_manager) { described_class.navigation_items.fetch(:content_manager) }
 
@@ -77,21 +85,4 @@ RSpec.describe AdminMenu do
     it { is_expected.to be_visible }
   end
 
-  describe "scope :apps" do
-    subject(:listing) { apps.children.detect { |child| child.name == "listings" } }
-
-    let(:apps) { described_class.navigation_items.fetch(:apps) }
-
-    context "when Listing.feature_enabled? is true" do
-      before { allow(Listing).to receive(:feature_enabled?).and_return(true) }
-
-      it { is_expected.to be_visible }
-    end
-
-    context "when Listing.feature_enabled? is false" do
-      before { allow(Listing).to receive(:feature_enabled?).and_return(false) }
-
-      it { is_expected.not_to be_visible }
-    end
-  end
 end

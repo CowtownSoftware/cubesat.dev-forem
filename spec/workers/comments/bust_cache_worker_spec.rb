@@ -6,26 +6,21 @@ RSpec.describe Comments::BustCacheWorker, type: :worker do
   describe "#perform" do
     let(:worker) { subject }
 
-    before do
-      allow(EdgeCache::BustCommentable).to receive(:call)
-    end
-
     context "with comment" do
       let(:comment) { double }
       let(:comment_id) { 1 }
       let(:commentable) { double }
 
       before do
-        allow(comment).to receive(:commentable).and_return(commentable)
+        allow(comment).to receive_messages(
+          commentable: commentable,
+          commentable_type: "Article",
+          commentable_id: 2,
+        )
         allow(Comment).to receive(:find_by).with(id: comment_id).and_return(comment)
         allow(comment).to receive(:purge)
         allow(commentable).to receive(:purge)
-      end
-
-      it "calls the service" do
-        worker.perform(comment_id)
-
-        expect(EdgeCache::BustCommentable).to have_received(:call).with(comment.commentable).once
+        allow(Articles::UpdateDependentEmbedsWorker).to receive(:perform_async)
       end
 
       it "does not call purge on comment when commentable is not available" do
@@ -45,24 +40,18 @@ RSpec.describe Comments::BustCacheWorker, type: :worker do
         expect(commentable).not_to have_received(:purge)
       end
 
-      it "does not call the service when commentable is not available" do
-        allow(comment).to receive(:commentable).and_return(nil)
-
+      it "purges comment and commentable without triggering multi-hop UpdateDependentEmbedsWorker cascades" do
         worker.perform(comment_id)
 
-        expect(EdgeCache::BustCommentable).not_to have_received(:call)
+        expect(comment).to have_received(:purge)
+        expect(commentable).to have_received(:purge)
+        expect(Articles::UpdateDependentEmbedsWorker).not_to have_received(:perform_async)
       end
     end
 
     context "without comment" do
       it "does not break" do
         expect { worker.perform(nil) }.not_to raise_error
-      end
-
-      it "doesn't call the service" do
-        worker.perform(nil)
-
-        expect(EdgeCache::BustCommentable).not_to have_received(:call)
       end
     end
   end

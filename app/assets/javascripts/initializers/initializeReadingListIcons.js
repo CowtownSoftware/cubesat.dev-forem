@@ -22,7 +22,7 @@ function setReadingListButtonsState() {
 function highlightButton(button) {
   var user = userData();
   var buttonIdInt = parseInt(button.dataset.reactableId, 10);
-  if (user && user.reading_list_ids.indexOf(buttonIdInt) > -1) {
+  if (user && user.reading_list_ids && user.reading_list_ids.indexOf(buttonIdInt) > -1) {
     button.classList.add('selected');
   } else {
     button.classList.remove('selected');
@@ -36,12 +36,17 @@ function addReadingListCountToHomePage() {
   const readingListContainers = document.querySelectorAll(
     '.js-reading-list-count',
   );
-  if (user && readingListContainers) {
+  if (user && user.reading_list_ids && readingListContainers) {
     readingListContainers.forEach(function (e) {
-      const readingListCount =
-        user.reading_list_ids.length > 0 ? user.reading_list_ids.length : '';
+      const count = user.reading_list_ids.length;
+      let readingListCount = '';
+      if (count > 999) {
+        readingListCount = '999+';
+      } else if (count > 0) {
+        readingListCount = count;
+      }
       e.innerHTML = readingListCount;
-      e.dataset.count = user.reading_list_ids.length;
+      e.dataset.count = count;
     });
   }
 }
@@ -100,7 +105,11 @@ function renderNewSidebarCount(button, json) {
         newCount = count - 1;
       }
       e.dataset.count = newCount;
-      e.innerHTML = newCount > 0 ? newCount : '';
+      if (newCount > 999) {
+        e.innerHTML = '999+';
+      } else {
+        e.innerHTML = newCount > 0 ? newCount : '';
+      }
     });
   }
 }

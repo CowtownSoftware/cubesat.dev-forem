@@ -32,10 +32,22 @@ RSpec.describe JsFiddleTag, type: :liquid_tag do
       end.not_to raise_error
     end
 
+    it "rejects a blank jsfiddle tag with the invalid input message" do
+      expect do
+        generate_new_liquid("")
+      end.to raise_error(StandardError, I18n.t("liquid_tags.js_fiddle_tag.invalid_jsfiddle_url"))
+    end
+
     it "rejects invalid jsfiddle link" do
       expect do
         generate_new_liquid("invalid_jsfiddle_link")
       end.to raise_error(StandardError)
+    end
+
+    it "raises the invalid-URL error, not a NoMethodError, on a non-matching link" do
+      expect do
+        generate_new_liquid("https://not-jsfiddle.example/x")
+      end.to raise_error(StandardError, "Invalid JSFiddle URL")
     end
 
     it "accepts jsfiddle link with a custom-tab parameter" do

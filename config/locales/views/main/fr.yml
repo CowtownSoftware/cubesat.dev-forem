@@ -11,6 +11,9 @@ fr:
         moderation:
           aria_label: Moderation
           icon: Moderation
+        manage:
+          aria_label: Gérer le Subforem
+          icon: Gérer le Subforem
         notifications:
           aria_label: Notifications
           icon: Notifications
@@ -24,12 +27,15 @@ fr:
           text: Se connecter
       nav:
         admin: Admin
+        manage_subforem: Gérer le Subforem
         dashboard: Tableau de bord
         placeholder: "..."
         list: Liste de lecture
         moderator_center: Centre de modération
-        other: Other
+        leadership: Curation communautaire
+        other: Autre
         settings: Paramètres
+        account: Compte
       nav_name:
         About: About
         Code of Conduct: Code of Conduct
@@ -41,9 +47,42 @@ fr:
         Privacy Policy: Privacy Policy
         Reading List: Reading List
         Tags: Tags
-        Terms of use: Terms of use
+        trends: Tendances
+        Terms of use: Terms of Use
         Videos: Videos
       side:
+        upcoming_events: "Événements à venir"
+        events:
+          headings:
+            upcoming_events: "Événements à venir"
+            live_events: "Événements en direct"
+            live_and_upcoming_events: "Événements en direct et à venir"
+            upcoming_challenges: "Défis à venir"
+            live_challenges: "Défis en direct"
+            live_and_upcoming_challenges: "Défis en direct et à venir"
+            upcoming_livestreams: "Livestreams à venir"
+            live_livestreams: "Livestreams en direct"
+            live_and_upcoming_livestreams: "Livestreams en direct et à venir"
+            upcoming_takeovers: "Takeovers à venir"
+            live_takeovers: "Takeovers en direct"
+            live_and_upcoming_takeovers: "Takeovers en direct et à venir"
+            upcoming_meetups: "Meetups à venir"
+            live_meetups: "Meetups en direct"
+            live_and_upcoming_meetups: "Meetups en direct et à venir"
+            upcoming_conferences: "Conférences à venir"
+            live_conferences: "Conférences en direct"
+            live_and_upcoming_conferences: "Conférences en direct et à venir"
+          types:
+            challenge: "Défi"
+            live_stream: "Livestream"
+            takeover: "Takeover"
+            meetup: "Meetup"
+            conference: "Conférence"
+            other: "Événement"
+          live_badge: "EN DIRECT"
+          hosted_by: "Organisé par %{name}"
+          watch_full_stream: "Rejoindre le direct"
+          view_all: "Voir tous les événements"
         listings:
           heading: Listings
           all: Tout voir

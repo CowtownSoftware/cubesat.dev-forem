@@ -1,3 +1,4 @@
+import '../shared/preact/preactRuntime';
 import 'focus-visible';
 import {
   initializeMobileMenu,
@@ -5,13 +6,26 @@ import {
   initializeMemberMenu,
 } from '../topNavigation/utilities';
 import { waitOnBaseData } from '../utilities/waitOnBaseData';
-import { initializePodcastPlayback } from '../utilities/podcastPlayback';
-import { initializeVideoPlayback } from '../utilities/videoPlayback';
-import { createRootFragment } from '../shared/preact/preact-root-fragment';
-import { initializeDashboardSort } from './initializers/initializeDashboardSort';
+import {
+  loadMediaPlaybackBundle,
+  shouldInitializePodcastPlayback,
+} from '../utilities/mediaPlaybackLoader';
+import { maybeLoadEventSignupButtons } from '../utilities/eventSignupButtonsLoader';
 import { trackCreateAccountClicks } from '@utilities/ahoy/trackEvents';
+import { loadCommentTextAreaBundle } from '@utilities/commentTextAreaLoader';
 import { showWindowModal, closeWindowModal } from '@utilities/showModal';
 import * as Runtime from '@utilities/runtime';
+import { initializeSlides } from '../initializers/initializeSlides';
+import { revealBillboardPlacement } from './billboardAfterRenderActions';
+import {
+  mountBillboardShadowHost,
+  mountBillboardShadowHosts,
+  cleanupDisconnectedBillboardSandboxes,
+} from '../utilities/billboardShadowDom';
+import {
+  syncAndObserveStreamEmbeds,
+  cleanupDisconnectedStreamEmbedObservers,
+} from '../utilities/syncStreamEmbedDomains';
 
 Document.prototype.ready = new Promise((resolve) => {
   if (document.readyState !== 'loading') {
@@ -21,30 +35,48 @@ Document.prototype.ready = new Promise((resolve) => {
   return null;
 });
 
+// Reveals requested by server-rendered billboard scripts before this deferred
+// pack ran, queued by the stub in layouts/application.html.erb.
+const queuedBillboardPlacementReveals =
+  window.Forem?.queuedBillboardPlacementReveals || [];
+const existingCommentTextArea = window.Forem?.CommentTextArea;
+const existingRenderCommentTextArea = window.Forem?.renderCommentTextArea;
+const existingCreateEmojiPopup = window.Forem?.createEmojiPopup;
+const existingRenderWindowModal = window.Forem?.renderWindowModal;
+const existingUnmountWindowModal = window.Forem?.unmountWindowModal;
+const existingPostscribe = window.Forem?.postscribe;
+const existingInitializePodcastPlayback =
+  window.Forem?.initializePodcastPlayback;
+const existingInitializeVideoPlayback = window.Forem?.initializeVideoPlayback;
+
 // Namespace for functions which need to be accessed in plain JS initializers
 window.Forem = {
   audioInitialized: false,
-  preactImport: undefined,
-  getPreactImport() {
-    if (!this.preactImport) {
-      this.preactImport = import('preact');
-    }
-    return this.preactImport;
-  },
+  CommentTextArea: existingCommentTextArea,
+  renderCommentTextArea: existingRenderCommentTextArea,
+  createEmojiPopup: existingCreateEmojiPopup,
+  renderWindowModal: existingRenderWindowModal,
+  unmountWindowModal: existingUnmountWindowModal,
+  postscribe: existingPostscribe,
+  initializePodcastPlayback: existingInitializePodcastPlayback,
+  initializeVideoPlayback: existingInitializeVideoPlayback,
   enhancedCommentTextAreaImport: undefined,
   getEnhancedCommentTextAreaImports() {
     if (!this.enhancedCommentTextAreaImport) {
-      this.enhancedCommentTextAreaImport = import(
-        './CommentTextArea/CommentTextArea'
+      this.enhancedCommentTextAreaImport = loadCommentTextAreaBundle().catch(
+        (err) => {
+          this.enhancedCommentTextAreaImport = undefined;
+          throw err;
+        },
       );
     }
-    return Promise.all([
-      this.enhancedCommentTextAreaImport,
-      this.getPreactImport(),
-    ]);
+    return Promise.all([this.enhancedCommentTextAreaImport]);
   },
   initializeEnhancedCommentTextArea: async (originalTextArea) => {
-    const parentContainer = originalTextArea.parentElement;
+    const parentContainer = originalTextArea?.parentElement;
+    if (!parentContainer) {
+      return;
+    }
 
     const alreadyInitialized =
       parentContainer.classList.contains('c-autocomplete');
@@ -53,26 +85,117 @@ window.Forem = {
       return;
     }
 
-    const [{ CommentTextArea }, { render, h }] =
+    if (typeof window.Forem.renderCommentTextArea === 'function') {
+      window.Forem.renderCommentTextArea(originalTextArea);
+      return;
+    }
+
+    const [{ renderCommentTextArea }] =
       await window.Forem.getEnhancedCommentTextAreaImports();
 
-    render(
-      <CommentTextArea vanillaTextArea={originalTextArea} />,
-      createRootFragment(parentContainer, originalTextArea),
-    );
+    if (typeof renderCommentTextArea === 'function') {
+      renderCommentTextArea(originalTextArea);
+    }
   },
   showModal: showWindowModal,
   closeModal: () => closeWindowModal(),
+  revealBillboardPlacement,
+  mountBillboardShadowHost,
+  mountBillboardShadowHosts,
   Runtime,
 };
 
-initializeDashboardSort();
-initializePodcastPlayback();
-initializeVideoPlayback();
+window.initializePodcastPlayback =
+  window.initializePodcastPlayback ||
+  (() => {
+    loadMediaPlaybackBundle().then(({ initializePodcastPlayback }) => {
+      initializePodcastPlayback?.();
+    });
+  });
+
+function maybeInitializeMediaPlayback() {
+  const needsVideo = Boolean(document.getElementById('video-player-source'));
+  const needsPodcast = shouldInitializePodcastPlayback(Runtime);
+
+  if (!needsVideo && !needsPodcast) {
+    return;
+  }
+
+  loadMediaPlaybackBundle().then(
+    ({ initializePodcastPlayback, initializeVideoPlayback }) => {
+      if (needsVideo && document.getElementById('video-player-source')) {
+        initializeVideoPlayback?.();
+      }
+      if (needsPodcast) {
+        initializePodcastPlayback?.();
+      }
+    },
+  );
+}
+
+queuedBillboardPlacementReveals.forEach(revealBillboardPlacement);
+
+if (document.location.pathname.startsWith('/dashboard')) {
+  import('./initializers/initializeDashboardSort').then(
+    ({ initializeDashboardSort }) => {
+      initializeDashboardSort();
+    },
+  );
+}
+
+maybeInitializeMediaPlayback();
+mountBillboardShadowHosts(document);
+syncAndObserveStreamEmbeds(document);
+maybeLoadEventSignupButtons();
+document.ready.then(() => {
+  mountBillboardShadowHosts(document);
+  syncAndObserveStreamEmbeds(document);
+  initializeSlides();
+});
+function updateSearchPlaceholder() {
+  const searchElement = document.getElementById('search-input');
+  if (!searchElement) {
+    return;
+  }
+  const articleContainer = document.getElementById('article-show-container');
+  if (articleContainer?.dataset?.articleId) {
+    searchElement.placeholder = 'Find related posts...';
+  } else {
+    searchElement.placeholder = 'Search...';
+  }
+}
+
 InstantClick.on('change', () => {
-  initializeDashboardSort();
-  initializePodcastPlayback();
-  initializeVideoPlayback();
+  if (document.location.pathname.startsWith('/dashboard')) {
+    import('./initializers/initializeDashboardSort').then(
+      ({ initializeDashboardSort }) => {
+        initializeDashboardSort();
+      },
+    );
+  }
+
+  maybeInitializeMediaPlayback();
+  cleanupDisconnectedBillboardSandboxes();
+  cleanupDisconnectedStreamEmbedObservers();
+  mountBillboardShadowHosts(document);
+  syncAndObserveStreamEmbeds(document);
+  maybeLoadEventSignupButtons();
+  initializeSlides();
+  trackCreateAccountClicks('sidebar-wrapper-left');
+
+  if (window.instgrm?.Embeds?.process) {
+    window.instgrm.Embeds.process();
+  }
+
+  updateSearchPlaceholder();
+});
+
+InstantClick.on('restore', () => {
+  cleanupDisconnectedBillboardSandboxes();
+  cleanupDisconnectedStreamEmbedObservers();
+  mountBillboardShadowHosts(document);
+  syncAndObserveStreamEmbeds(document);
+  updateSearchPlaceholder();
 });
 
 // Initialize data-runtime context to the body data-attribute
@@ -90,7 +213,11 @@ function getPageEntries() {
  * Initializes the left hand side hamburger menu
  */
 function initializeNav() {
-  const { currentPage } = document.getElementById('page-content').dataset;
+  const pageContent = document.getElementById('page-content');
+  if (!pageContent) {
+    return;
+  }
+  const { currentPage } = pageContent.dataset;
   const menuTriggers = [
     ...document.querySelectorAll('.js-hamburger-trigger, .hamburger a'),
   ];
@@ -107,7 +234,7 @@ if (memberMenu) {
 }
 
 /**
- * Fetches the html for the navigation_links from an endpoint and dynamically insterts it in the DOM.
+ * Fetches the html for the navigation_links from an endpoint and dynamically inserts it in the DOM.
  */
 async function getNavigation() {
   const placeholderElement = document.getElementsByClassName(
@@ -131,6 +258,9 @@ waitOnBaseData()
     InstantClick.on('change', () => {
       initializeNav();
     });
+    InstantClick.on('restore', () => {
+      initializeNav();
+    });
 
     if (Runtime.currentMedium() === 'ForemWebView') {
       // Dynamic import of the namespace
@@ -149,32 +279,7 @@ waitOnBaseData()
 // we need to call initializeNav here for the initial page load
 initializeNav();
 
-async function loadCreatorSettings() {
-  try {
-    const [{ LogoUploadController }, { Application }] = await Promise.all([
-      import('@admin/controllers/logo_upload_controller'),
-      import('@hotwired/stimulus'),
-    ]);
-
-    const application = Application.start();
-    application.register('logo-upload', LogoUploadController);
-  } catch (error) {
-    Honeybadger.notify(
-      `Error loading the creator settings controller: ${error.message}`,
-    );
-  }
-}
-
-if (document.location.pathname === '/admin/creator_settings/new') {
-  loadCreatorSettings();
-}
-
 document.ready.then(() => {
-  // Our infinite scroll pattern causes problems with the browser's back button:
-  // specifically, if you've scrolled into page 2+, click into a post, then back
-  // to the feed, the browser scroll position will not be where you had previously
-  // scrolled. This seems to fix it, even though it seems like it should have
-  // the opposite effect.
   setTimeout(() => {
     history.scrollRestoration = 'manual';
   }, 0);
@@ -183,8 +288,32 @@ document.ready.then(() => {
     'js-hamburger-trigger',
   )[0];
   hamburgerTrigger.addEventListener('click', getNavigation);
+
+  // Dynamically load Search.js on hover or keyboard focus of #search-input.
+  const searchInput = document.querySelector('#search-input');
+  const searchScriptMeta = document.querySelector('meta[name="search-script"]');
+  if (searchInput && searchScriptMeta) {
+    const ensureSearchScriptLoaded = () => {
+      const scriptPath = searchScriptMeta.getAttribute('content');
+      if (
+        scriptPath &&
+        !document.querySelector(`script[src="${scriptPath}"]`)
+      ) {
+        const script = document.createElement('script');
+        script.src = scriptPath;
+        script.defer = true;
+        script.onerror = () => {
+          script.remove();
+        };
+        document.head.appendChild(script);
+      }
+    };
+    searchInput.addEventListener('mouseenter', ensureSearchScriptLoaded);
+    searchInput.addEventListener('focus', ensureSearchScriptLoaded);
+  }
 });
 
 trackCreateAccountClicks('authentication-hamburger-actions');
 trackCreateAccountClicks('authentication-top-nav-actions');
 trackCreateAccountClicks('comments-locked-cta');
+trackCreateAccountClicks('sidebar-wrapper-left');

@@ -13,6 +13,12 @@ class PollTag < LiquidTagBase
         json.voting_data.votes_distribution.forEach(function(point) {
           var pollOptionItem = document.getElementById('poll_option_list_item_'+point[0]);
           var optionText = document.getElementById('poll_option_label_'+point[0]).textContent;
+          var escapedOptionText = optionText
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
           if (json.user_vote_poll_option_id === point[0]) {
             var votedClass = 'optionvotedfor'
           } else {
@@ -26,7 +32,7 @@ class PollTag < LiquidTagBase
           var roundedPercent = Math.round( percent * 10 ) / 10
           var percentFromRight = (100-roundedPercent)
           var html = '<span><span class="ltag-votepercent ltag-'+votedClass+'" style="right:'+percentFromRight+'%"></span>\
-            <span class="ltag-votepercenttext">'+optionText+' — '+roundedPercent+'%</span></span>';
+            <span class="ltag-votepercenttext">'+escapedOptionText+' — '+roundedPercent+'%</span></span>';
           pollOptionItem.innerHTML = html;
           pollOptionItem.classList.add('already-voted')
           document.getElementById('showmethemoney-'+json.poll_id).innerHTML = '<span class="ltag-voting-results-count">'+totalVotes+' total votes</span>';
@@ -37,6 +43,7 @@ class PollTag < LiquidTagBase
       for (var i = 0; i < polls.length; i += 1) {
         var poll = polls[i]
         var pollId = poll.dataset.pollId
+        var pollType = poll.dataset.pollType
         window.fetch('/poll_votes/'+pollId)
         .then(function(response){
           response.json().then(
@@ -54,18 +61,30 @@ class PollTag < LiquidTagBase
                       return
                     }
                     var csrfToken = tokenMeta.getAttribute('content')
-                    var optionId = e.target.dataset.optionId
-                    window.fetch('/poll_votes', {
-                      method: 'POST',
-                      headers: {
-                        'X-CSRF-Token': csrfToken,
-                        'Content-Type': 'application/json',
-                      },
-                      body: JSON.stringify({poll_vote: { poll_option_id: optionId } }),
-                      credentials: 'same-origin',
-                    }).then(function(response){
-                      response.json().then(function(j){displayPollResults(j)})
-                    })
+                    var optionId = e.target.closest('.ltag-polloption').dataset.optionId
+    #{'                '}
+                    // Handle different poll types
+                    if (pollType === 'multiple_choice') {
+                      // For multiple choice, toggle the checkbox and submit all selected options
+                      var checkbox = e.target.querySelector('input[type="checkbox"]')
+                      if (checkbox) {
+                        checkbox.checked = !checkbox.checked
+                        submitMultipleChoiceVotes(json.poll_id, csrfToken)
+                      }
+                    } else {
+                      // For single choice and scale polls, submit single vote
+                      window.fetch('/poll_votes', {
+                        method: 'POST',
+                        headers: {
+                          'X-CSRF-Token': csrfToken,
+                          'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({poll_vote: { poll_option_id: optionId } }),
+                        credentials: 'same-origin',
+                      }).then(function(response){
+                        response.json().then(function(j){displayPollResults(j)})
+                      })
+                    }
                   });
                 }
 
@@ -86,6 +105,29 @@ class PollTag < LiquidTagBase
               }
             }
           )
+        })
+      }
+
+      function submitMultipleChoiceVotes(pollId, csrfToken) {
+        var poll = document.getElementById('poll_'+pollId)
+        var selectedOptions = poll.querySelectorAll('input[type="checkbox"]:checked')
+        var optionIds = Array.from(selectedOptions).map(function(checkbox) {
+          return checkbox.closest('.ltag-polloption').dataset.optionId
+        })
+    #{'    '}
+        // Submit all selected options
+        optionIds.forEach(function(optionId) {
+          window.fetch('/poll_votes', {
+            method: 'POST',
+            headers: {
+              'X-CSRF-Token': csrfToken,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({poll_vote: { poll_option_id: optionId } }),
+            credentials: 'same-origin',
+          }).then(function(response){
+            response.json().then(function(j){displayPollResults(j)})
+          })
         })
       }
     } else {

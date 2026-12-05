@@ -181,10 +181,20 @@ function search(query, filters, sortBy, sortDirection) {
     }
   });
 
+  // if search is empty
+  if ((getQueryParams(document.location.search).q === '' || getQueryParams(document.location.search).q === undefined) && searchParams.toString().includes('class_name=Article')) {
+    document.getElementById('substories').innerHTML =
+    '<div class="p-9 align-center crayons-card bold">Let\'s kick off a search!</div>';
+    return;
+  }
+
   // Run Algolia code only if the ID is live.
   if (document.body.dataset.algoliaId?.length > 0 && !searchParams.toString().includes('MY_POSTS') && !algoliaSearchCompleted) {
     algoliaSearch(searchParams.toString());
     algoliaSearchCompleted = true;
+    setTimeout(function() {
+      algoliaSearchCompleted = false;
+    }, 500);
     return;
   }
 
@@ -205,13 +215,18 @@ function search(query, filters, sortBy, sortDirection) {
       content.result.forEach((story) => {
         resultDivs.push(buildArticleHTML(story, currentUserId));
       });
-      document.getElementById('substories').innerHTML = resultDivs.join('');
+      const substoriesElement = document.getElementById('substories');
+      substoriesElement.innerHTML = resultDivs.join('');
       initializeReadingListIcons();
-      document
-        .getElementById('substories')
-        .classList.add('search-results-loaded');
+
+      // Format dates in search results using user's local timezone
+      if (typeof formatAllTimeElements === 'function') {
+        formatAllTimeElements(substoriesElement);
+      }
+
+      substoriesElement.classList.add('search-results-loaded');
       if (content.result.length === 0) {
-        document.getElementById('substories').innerHTML =
+        substoriesElement.innerHTML =
           '<div class="p-9 align-center crayons-card">No results match that query</div>';
       }
     });
@@ -219,7 +234,7 @@ function search(query, filters, sortBy, sortDirection) {
 
 function algoliaSearch(searchParams) {
   const paramsObj = getQueryParams(searchParams);
-  const env = document.querySelector('meta[name="environment"]').content;
+  const env = 'production' //document.querySelector('meta[name="environment"]').content;
   const {algoliaId, algoliaSearchKey} = document.body.dataset;
   const client = algoliasearch(algoliaId, algoliaSearchKey);
   const indexName = paramsObj.sort_by ? `${paramsObj.class_name || 'Article'}_timestamp_${paramsObj.sort_direction}_${env}` : `${paramsObj.class_name || 'Article'}_${env}`;
@@ -241,11 +256,16 @@ function algoliaSearch(searchParams) {
         // Add profile_image_90 to story object from profile image if profile_image_90 is not present
         resultDivs.push(buildArticleHTML(story, currentUserId));
       });
-      document.getElementById('substories').innerHTML = resultDivs.join('');
+      const substoriesElement = document.getElementById('substories');
+      substoriesElement.innerHTML = resultDivs.join('');
       initializeReadingListIcons();
-      document
-        .getElementById('substories')
-        .classList.add('search-results-loaded');
+
+      // Format dates in search results using user's local timezone
+      if (typeof formatAllTimeElements === 'function') {
+        formatAllTimeElements(substoriesElement);
+      }
+
+      substoriesElement.classList.add('search-results-loaded');
       if (hits.length === 0) {
         document.getElementById('substories').innerHTML =
           '<div class="p-9 align-center crayons-card">No results match that query</div>';

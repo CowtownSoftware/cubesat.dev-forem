@@ -25,6 +25,20 @@ fr:
       broadcast:
         visit_html: Visit %{settings} to manage your notifications.
         settings: Settings
+      event:
+        reminder_html: "Rappel : %{event_link} commence dans %{time} !"
+      co_author:
+        if_org_html: " sous %{org}"
+        verb_html: "%{user} a publié un article dont vous êtes co-auteur%{if_org}"
+      co_author_invitation:
+        accept: Accepter
+        accepted_html: "%{user} a accepté votre invitation à co-écrire %{title}"
+        credited: Vous êtes crédité comme co-auteur de cet article.
+        decline: Refuser
+        declined: Vous avez décliné cette invitation.
+        invited_html: "%{user} vous invite à co-écrire %{title}"
+        pending: Si vous acceptez, vous serez crédité comme co-auteur de cet article.
+        remove: Me retirer des co-auteurs
       comment:
         commented_html: "%{user} commented on %{title}"
         first_html: "%{user} wrote their first comment on %{title}"
@@ -84,6 +98,18 @@ fr:
         your:
           article: your article
           comment: your comment
+          unknown: you
+      organization:
+        deverification_heading: Vérification révoquée
+        deverification_html: "La vérification de %{org} a été révoquée car nous n'avons plus trouvé de lien vers votre page d'organisation sur l'URL précédemment vérifiée."
+        reverify: Re-vérifier votre organisation
+      organization_invitation:
+        accept: Accepter
+        decline: Refuser
+        invited_by_html: "%{user} vous a invité à rejoindre l'organisation %{org}"
+        invited_html: "Vous avez été invité à rejoindre l'organisation %{org}"
+        joined: Vous avez rejoint cette organisation.
+        pending: Si vous acceptez, vous deviendrez membre de cette organisation.
       settings: Settings
       tag:
         heading: "Hey there 👋"
@@ -93,3 +119,10 @@ fr:
         reason: 'Reason for action:'
         remove_html: Moderators removed the <strong>%{tag}</strong> tag from your post %{title}. Certain tags have special submission guidelines, and mods need to adjust tags to best fit the community.
         support_html: "Thanks for being part of %{community}! %{email} 🤗"
+      subforem:
+        heading: "Votre article a été déplacé 👋"
+        change_html: Votre article %{title} a été automatiquement déplacé de %{old_community_link} vers %{new_community_link}.
+        reason: 'Raison du déplacement :'
+        misc_explanation: Il s'agit de notre espace de discussion ouverte où tous les types de contenu sont les bienvenus pour les conversations générales et l'interaction communautaire.
+        explanation_html: Cela aide à s'assurer que votre contenu atteigne le public le plus approprié et maintient la qualité de chaque communauté.
+        support_html: "Merci de faire partie de %{community} ! %{email} 🤗"

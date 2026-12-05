@@ -4,7 +4,8 @@ module Users
     before_action :authenticate_user!
     after_action :verify_authorized
 
-    ALLOWED_PARAMS = %i[config_theme
+    ALLOWED_PARAMS = %i[disallow_subforem_reassignment
+                        config_theme
                         config_font
                         config_navbar
                         content_preferences_input
@@ -16,6 +17,7 @@ module Users
                         feed_mark_canonical
                         feed_referential_link
                         feed_url
+                        feed_ai_preference
                         inbox_guidelines
                         inbox_type
                         permit_adjacent_sponsors].freeze

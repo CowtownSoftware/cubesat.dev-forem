@@ -22,23 +22,38 @@
   font-style: normal;
   font-weight: normal;
 }
+
 @font-face {
   font-family: OpenDyslexic;
   @include font-src('OpenDyslexic-Italic.otf');
   font-style: italic;
   font-weight: normal;
 }
+
 @font-face {
   font-family: OpenDyslexic;
   @include font-src('OpenDyslexic-Bold.otf');
   font-weight: bold;
   font-style: normal;
 }
+
 @font-face {
   font-family: OpenDyslexic;
   @include font-src('OpenDyslexic-BoldItalic.otf');
   font-weight: bold;
   font-style: italic;
+}
+
+::selection {
+  background: var(--selection-bg);
+}
+
+// Avoid single-word orphans on the last line of headings.
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: pretty;
 }
 
 // Content fonts
@@ -73,6 +88,7 @@ body {
   overflow-wrap: break-word;
 
   &--billboard {
+
     h1,
     h2,
     h3,
@@ -97,7 +113,7 @@ body {
     margin-bottom: 0;
   }
 
-  a {
+  a:not(.crayons-btn) {
     text-decoration: underline;
     color: var(--link-branded-color);
 
@@ -110,17 +126,121 @@ body {
   // Liquid tags styling is still pretty random and overwriting what's been
   // implemented there makes some things look worse. We should circle back
   // when/if we "redesign" liquid tags.
-  [class*='ltag'] a {
-    text-decoration: none;
-    &:hover {
-      color: var(--color-hover);
+  [class*='ltag'] {
+    font-size: initial;
+    font-family: var(--ff-sans-serif);
+
+    a {
+      text-decoration: none;
+      color: inherit;
+
+      &:hover {
+        color: var(--color-hover);
+      }
+    }
+
+    img {
+      max-width: 100%;
+      margin: 0;
+    }
+
+    // Restore link styling for nested .text-styles blocks (e.g. embedded comment body)
+    .text-styles a:not(.crayons-btn) {
+      text-decoration: underline;
+      color: var(--link-branded-color);
+
+      &:hover {
+        color: var(--link-branded-color-hover);
+      }
     }
   }
 
   a[class*='ltag'] {
     text-decoration: none;
+
     &:hover {
       color: var(--color-hover);
+    }
+  }
+
+  .ltag__link--embedded,
+  .ltag-org-posts,
+  .ltag-feed {
+    font-size: var(--fs-base);
+    font-family: var(--ff-sans-serif);
+
+    a {
+      text-decoration: none;
+      color: inherit;
+
+      &:hover {
+        color: var(--link-color-hover);
+      }
+    }
+
+    img {
+      max-width: 100%;
+      margin: 0;
+    }
+
+    p {
+      margin: 0;
+    }
+
+    .crayons-avatar__image,
+    .crayons-logo__image {
+      height: 100%;
+      display: inline-block;
+    }
+
+    .crayons-avatar__image {
+      border-radius: 100%;
+    }
+
+    .crayons-logo__image {
+      border-radius: var(--radius);
+    }
+
+    img.subscription-icon {
+      max-height: 13px;
+      max-width: 21px;
+      display: inline-block;
+      border-radius: 0;
+    }
+
+    img.community-leader-icon {
+      height: 0.95em;
+      max-height: 22px;
+      display: inline-block;
+      vertical-align: middle;
+      margin: 0 0 0.05em;
+      border-radius: 0;
+      aspect-ratio: 1 / 1;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+      margin: 0;
+    }
+
+    .crayons-story__author-pic {
+      margin-right: var(--su-3);
+    }
+
+    .crayons-story__indention {
+      padding-left: 0 !important;
+    }
+  }
+
+  .ltag__link--embedded {
+    margin: var(--su-4) 0;
+
+    .crayons-story {
+      margin: 0;
     }
   }
 
@@ -217,6 +337,14 @@ body {
 
       ul {
         list-style-type: circle;
+
+        ul {
+          list-style-type: disc;
+
+          ul {
+            list-style-type: square;
+          }
+        }
       }
     }
   }
@@ -234,7 +362,7 @@ body {
     display: block;
   }
 
-  p + figcaption {
+  p+figcaption {
     margin-top: -0.8em;
   }
 
@@ -242,6 +370,46 @@ body {
     border-left: 4px solid var(--base-20);
     padding: 0 0 0 var(--content-rhythm);
     margin: 0 0 var(--content-rhythm) 0;
+
+    &[data-alert] {
+      border-left-color: var(--alert-accent, var(--base-20));
+      background: var(--card-secondary-bg);
+      // Subtle accent tint so the callout stays visible when the card and
+      // secondary backgrounds match (e.g. dark theme). Falls back to the line above.
+      background: color-mix(in srgb, var(--alert-accent, var(--base-20)) 10%, var(--card-secondary-bg));
+      border-radius: 0 var(--radius) var(--radius) 0;
+      padding: calc(var(--content-rhythm) * 0.6) var(--content-rhythm);
+
+      [data-alert-label] {
+        color: var(--alert-accent, var(--base-70));
+        font-weight: var(--fw-bold);
+        margin-bottom: calc(var(--content-rhythm) * 0.25);
+      }
+
+      > *:last-child {
+        margin-bottom: 0;
+      }
+    }
+
+    &[data-alert="note"] {
+      --alert-accent: var(--accent-brand);
+    }
+
+    &[data-alert="tip"] {
+      --alert-accent: var(--accent-success);
+    }
+
+    &[data-alert="important"] {
+      --alert-accent: var(--accent-brand-darker);
+    }
+
+    &[data-alert="warning"] {
+      --alert-accent: var(--accent-warning);
+    }
+
+    &[data-alert="caution"] {
+      --alert-accent: var(--accent-danger);
+    }
 
     &.twitter-tweet {
       font-family: var(--ff-sans-serif);
@@ -288,9 +456,21 @@ body {
   }
 
   pre:not(.highlight),
-  div:not(.highlight) > pre.highlight,
+  div:not(.highlight)>pre.highlight,
   div.highlight {
     margin: 0 0 var(--content-rhythm) 0;
+  }
+
+  .mermaid-diagram {
+    width: 100%;
+    overflow-x: auto;
+    margin: 0 0 var(--content-rhythm) 0;
+    text-align: center;
+
+    svg {
+      max-width: 100%;
+      height: auto;
+    }
   }
 
   // This .ff-container classname is added by the freezeframe library we use to play/pause animated images
@@ -306,6 +486,25 @@ body {
     border-radius: var(--radius);
   }
 
+  img.subscription-icon {
+    max-height: 13px;
+    max-width: 21px;
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 0 0.05em;
+    border-radius: 0;
+  }
+
+  img.community-leader-icon {
+    height: 0.95em;
+    max-height: 22px;
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 0 0.05em;
+    border-radius: 0;
+    aspect-ratio: 1 / 1;
+  }
+
   .article-body-image-wrapper {
     cursor: zoom-in;
   }
@@ -314,6 +513,7 @@ body {
     width: 100%;
     border: 0;
     margin: 0 0 var(--content-rhythm) 0;
+    border-radius: var(--radius);
   }
 
   .fluidvids {
@@ -365,12 +565,40 @@ body {
   padding: var(--su-3);
   border: 1px solid var(--form-border);
   box-shadow: var(--shadow-smooth) !important;
+
   @media screen and (min-width: $breakpoint-s) {
     padding: var(--su-5);
   }
 
+  &__content {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--su-4);
+  }
+
   &__cover {
     margin-bottom: var(--su-4);
+    flex-shrink: 0;
+
+    // New horizontal layout styles
+    .c-embed__content & {
+      margin-bottom: 0;
+      width: 80px;
+      height: 80px;
+      text-align: center;
+
+      img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: var(--radius);
+      }
+    }
+  }
+
+  &__body {
+    flex: 1;
+    min-width: 0; // Allows text to truncate properly
   }
 
   h2,

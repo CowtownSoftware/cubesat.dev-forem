@@ -1,6 +1,6 @@
 import { h, render } from 'preact';
 import { Snackbar } from '../Snackbar/Snackbar';
-import { getUserDataAndCsrfToken } from '@utilities/getUserDataAndCsrfToken';
+import { getUserDataAndCsrfTokenSafely } from '@utilities/getUserDataAndCsrfToken';
 
 /* global showLoginModal  */
 
@@ -25,6 +25,12 @@ function renderPage(currentUser) {
         const following = followedTag?.points >= 0;
         const hidden = followedTag?.points < 0;
 
+        const container = document.getElementById(
+          `tag-buttons-${element.dataset.tagId}`,
+        );
+        if (!container) return;
+        container.textContent = '';
+
         render(
           <Tag
             id={element.dataset.tagId}
@@ -32,7 +38,7 @@ function renderPage(currentUser) {
             isFollowing={following || hidden}
             isHidden={hidden}
           />,
-          document.getElementById(`tag-buttons-${element.dataset.tagId}`),
+          container,
         );
       });
     })
@@ -88,8 +94,9 @@ document.ready.then(() => {
     return;
   }
 
-  getUserDataAndCsrfToken()
+  getUserDataAndCsrfTokenSafely()
     .then(({ currentUser, csrfToken }) => {
+      if (!currentUser) return;
       window.currentUser = currentUser;
       window.csrfToken = csrfToken;
       renderPage(currentUser);

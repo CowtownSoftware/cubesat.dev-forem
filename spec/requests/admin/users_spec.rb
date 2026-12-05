@@ -1,26 +1,44 @@
 require "rails_helper"
 
 RSpec.describe "/admin/member_manager/users" do
-  let!(:user) do
+  let(:user) { create(:user) }
+  let(:github_user) do
     omniauth_mock_github_payload
     create(:user, :with_identity, identities: ["github"])
   end
   let(:admin) { create(:user, :super_admin) }
+
+  def create(name, *traits, **options)
+    return super(:user, :without_profile, *traits, profile_image: nil, **options) if name == :user
+
+    super
+  end
 
   before do
     sign_in(admin)
   end
 
   describe "GET /admin/member_manager/users" do
-    it "renders to appropriate page" do
-      get admin_users_path
-      expect(response.body).to include(user.username)
+    it "renders the users index without querying roles separately for each user displayed", :aggregate_failures do
+      username = user.username
+      create(:user)
+      scoped_role_queries = []
+      subscriber = lambda do |_name, _started, _finished, _unique_id, payload|
+        sql = payload[:sql]
+        scoped_role_queries << sql if sql.match?(/FROM "roles".*"users_roles".*"users_roles"\."user_id" =/)
+      end
+
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { get admin_users_path }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(username)
+      expect(scoped_role_queries).to be_empty
     end
 
     context "when searching" do
       it "finds the proper user by GitHub username" do
-        get "#{admin_users_path}?search=#{user.github_username}"
-        expect(response.body).to include(CGI.escapeHTML(user.github_username))
+        get "#{admin_users_path}?search=#{github_user.github_username}"
+        expect(response.body).to include(CGI.escapeHTML(github_user.github_username))
       end
     end
 
@@ -30,13 +48,130 @@ RSpec.describe "/admin/member_manager/users" do
         expect(response.body).to include(CGI.escapeHTML(admin.name))
       end
     end
+
+    context "when filters are applied" do
+      def filter_indicator
+        Nokogiri::HTML(response.body).at_css(".js-open-filter-modal-btn .c-indicator")
+      end
+
+      it "displays a filter count badge matching the number of applied filters", :aggregate_failures do
+        org = create(:organization)
+        expected_counts = {
+          "roles[]=Super%20Admin" => "1",
+          "roles[]=Super%20Admin&roles[]=Admin" => "2",
+          "statuses[]=Suspended&statuses[]=Spam" => "2",
+          "roles[]=Super%20Admin&statuses[]=Suspended&organizations[]=#{org.id}" => "3",
+          "joining_start=01/01/2024&joining_end=31/12/2024&date_format=DD/MM/YYYY" => "1",
+          "role=super_admin" => "1"
+        }
+
+        expected_counts.each do |query, count|
+          get "#{admin_users_path}?#{query}"
+          expect(response.body).to include("c-indicator c-indicator--info fs-xs")
+          expect(filter_indicator).to be_present, "expected a filter badge for ?#{query}"
+          expect(filter_indicator&.text&.strip).to eq(count), "expected badge #{count} for ?#{query}"
+        end
+
+        get admin_users_path
+        expect(filter_indicator).to be_nil
+      end
+
+      it "preloads user organizations, bounds filter modal organizations, and avoids DISTINCT/N+1 queries",
+         :aggregate_failures do
+        stub_const("Admin::UsersController::ORGANIZATIONS_FILTER_LIMIT", 1)
+        stub_const("Admin::UsersController::USERS_PER_PAGE", 1)
+        org_a = create(:organization, name: "Alpha Org")
+        org_z = create(:organization, name: "Zulu Org")
+        create(:organization_membership, user: user, organization: org_a)
+        create(:organization_membership, user: admin, organization: org_z)
+
+        queries = []
+        subscriber = lambda do |_name, _started, _finished, _unique_id, payload|
+          next if payload[:name] == "SCHEMA"
+
+          queries << payload[:sql]
+        end
+
+        ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+          get admin_users_path, params: { organizations: [org_a.id.to_s, org_z.id.to_s] }
+        end
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(CGI.escapeHTML(org_a.name), CGI.escapeHTML(org_z.name))
+
+        per_user_org_queries = queries.select do |sql|
+          sql.include?('FROM "organizations" INNER JOIN "organization_memberships"')
+        end
+        expect(per_user_org_queries).to be_empty
+
+        distinct_user_queries = queries.grep(/SELECT DISTINCT "users"|COUNT\(DISTINCT "users"\."id"\)/)
+        expect(distinct_user_queries).to be_empty
+
+        bounded_count_queries = queries.grep(/SELECT COUNT\(\*\) FROM \(SELECT 1 AS one FROM "users".*LIMIT/)
+        expect(bounded_count_queries.size).to eq(1)
+
+        user_list_queries = queries.select do |sql|
+          sql.include?('FROM "users"') &&
+            sql.include?('FROM "organization_memberships"') &&
+            sql.include?('ORDER BY "users"."created_at" DESC')
+        end
+        expect(user_list_queries).not_to be_empty
+        expect(user_list_queries.join(" ")).not_to include('"users".*', "encrypted_password", "secret")
+
+        org_filter_queries = queries.select { |sql| sql.include?('ORDER BY "organizations"."name" DESC') }
+        expect(org_filter_queries).to all(include('SELECT "organizations"."id", "organizations"."name"'))
+      end
+    end
   end
 
   describe "GET /admin/member_manager/users/:id" do
-    it "renders to appropriate page" do
-      get admin_user_path(user)
+    it "renders the overview tab with contact links, roles, banish button, flags, and reports", :aggregate_failures do
+      user = github_user
+      vomit = build(:reaction, category: "vomit", user_id: user.id, reactable_type: "Article", status: "valid")
+      report = build(:feedback_message, category: "spam", affected_id: user.id, feedback_type: "spam", status: "Open")
+
+      get admin_user_path(user.id)
 
       expect(response.body).to include(user.username)
+      expect(response.body).to include("Banish user")
+      expect(response.body).to include("Roles")
+      expect(response.body).to include(vomit.reactable_type)
+      expect(response.body).to include(report.feedback_type)
+
+      doc = Nokogiri::HTML(response.body)
+
+      # The primary email is rendered once, without leading whitespace, and is
+      # not duplicated in the OAuth emails list.
+      email_links = doc.css("a.c-link[href='mailto:#{user.email}']")
+      expect(email_links.size).to eq(1)
+      expect(email_links.first&.text&.strip).to eq(user.email)
+
+      if user.github_username.present?
+        github_link = doc.at_css("a.c-link--icon-left.inline-block[href='https://github.com/#{user.github_username}']")
+        expect(github_link).to be_present
+        expect(github_link.xpath("./text()[last()]").text.lstrip).to eq(user.github_username)
+      end
+
+      if user.twitter_username.present?
+        twitter_link = doc.at_css("a.c-link--icon-left.inline-block[href='https://twitter.com/#{user.twitter_username}']")
+        expect(twitter_link).to be_present
+        expect(twitter_link.xpath("./text()[last()]").text.lstrip).to eq(user.twitter_username)
+      end
+    end
+
+    it "displays OAuth identity emails that differ from the primary email" do
+      user = github_user
+      oauth_email = "github-oauth@example.com"
+      omniauth_mock_github_payload
+      auth = OmniAuth.config.mock_auth[:github].dup
+      auth[:info][:email] = oauth_email
+      identity = user.identities.first
+      identity.update!(auth_data_dump: auth)
+
+      get admin_user_path(user)
+
+      expect(response.body).to include(oauth_email)
+      expect(response.body).to include("GitHub email")
     end
 
     it "redirects from /username/moderate" do
@@ -44,80 +179,159 @@ RSpec.describe "/admin/member_manager/users" do
       expect(response).to redirect_to(admin_user_path(user.id))
     end
 
-    it "shows banish button for new users" do
-      get admin_user_path(user.id)
-      expect(response.body).to include("Banish user")
-    end
-
     it "does not show banish button for non-admins" do
       sign_out(admin)
       expect { get admin_user_path(user.id) }.to raise_error(Pundit::NotAuthorizedError)
     end
 
-    it "displays a user's current roles in the 'Overview' tab" do
+    it "renders subforem moderator domain (without colliding tag name) and podcast admin roles", :aggregate_failures do
+      tag = create(:tag)
+      subforem = create(:subforem, id: tag.id)
+      podcast = create(:podcast)
+      user.add_role(:subforem_moderator, subforem)
+      user.add_role(:podcast_admin, podcast)
+
       get admin_user_path(user.id)
-      expect(response.body).to include("Roles")
+
+      expect(response).to be_successful
+      expect(response.body).to include(subforem.domain, "Podcast Admin")
+      expect(response.body).not_to include(tag.name)
     end
 
-    it "displays a user's current roles in the 'Emails' tab" do
+    it "displays empty-state content across emails, security, flags, and reports tabs", :aggregate_failures do
       get "#{admin_user_path(user.id)}?tab=emails"
       expect(response.body).to include("Previous emails")
-    end
 
-    it "displays a user's current flags in the 'Flags' tab" do
+      get "#{admin_user_path(user.id)}?tab=security"
+      expect(response.body).to include("Password access")
+      expect(response.body).to include("Send password reset email")
+
       get "#{admin_user_path(user.id)}?tab=flags"
       expect(response.body).to include("Flags received")
-    end
-
-    it "displays a message when there are no related vomit reactions for a user" do
-      get "#{admin_user_path(user.id)}?tab=flags"
       expect(response.body).to include("No flags received against")
-    end
+      expect(response.body).to include("No flags received against this user&#39;s posts or comments yet.")
 
-    it "displays a list of recent related vomit reactions for a user if any exist" do
-      vomit = build(:reaction, category: "vomit", user_id: user.id, reactable_type: "Article", status: "valid")
-      get admin_user_path(user.id)
-      expect(response.body).to include(vomit.reactable_type)
-    end
-
-    it "displays a user's current reports in the 'Reports' tab" do
       get "#{admin_user_path(user.id)}?tab=reports"
       expect(response.body).to include("Reports submitted by")
-    end
-
-    it "displays a message when there are no current reports for a user" do
-      get "#{admin_user_path(user.id)}?tab=reports"
       expect(response.body).to include("No comment or post has been reported yet.")
     end
 
-    it "displays a list of current reports for a user if any exist" do
-      report = build(:feedback_message, category: "spam", affected_id: user.id, feedback_type: "spam", status: "Open")
-      get admin_user_path(user.id)
-      expect(response.body).to include(report.feedback_type)
+    it "lists flags on the user's comment and article once, with mark-as-invalid action, in the 'Flags' tab",
+       :aggregate_failures do
+      article = create(:article, user: user, with_tags: false, with_main_image: false)
+      comment = create(:comment, user: user, commentable: article)
+      reaction = create(:reaction, category: "vomit", reactable: comment, user: admin, status: "valid")
+      non_vomit_reaction = create(:reaction, category: "like", reactable: comment, user: user)
+      article_vomit = create(:reaction, category: "vomit", reactable: article, user: admin, status: "valid")
+      article_like = create(:reaction, category: "like", reactable: article, user: user)
+
+      get "#{admin_user_path(user.id)}?tab=flags"
+
+      expect(response.body).to include("Flags on posts and comments")
+      expect(response.body).to include(CGI.escapeHTML("Comment on \"#{article.title}\""))
+      expect(response.body).to include(comment.path)
+      expect(response.body).to include(admin_reaction_path(reaction.id))
+      expect(response.body).not_to include(admin_reaction_path(non_vomit_reaction.id))
+      expect(response.body).to include(CGI.escapeHTML("Post \"#{article.title}\""))
+      expect(response.body).to include(article.path)
+      expect(response.body).to include(admin_reaction_path(article_vomit.id))
+      expect(response.body).not_to include(admin_reaction_path(article_like.id))
+      expect(response.body).to include("Mark as Invalid")
+      # The flag dropdown script is included only once when both flag lists render
+      expect(response.body.scan("flagReactionItemDropdownButton").size).to eq(1)
+      # Content flags are not listed in the account flags section
+      expect(response.body).to include("No flags received against this user yet.")
     end
 
-    it "displays unpublish all data from logs when it exists on unpublish_alls tab" do
-      article = create(:article, user: user, published: false)
-      create(:audit_log, user: admin, slug: "unpublish_all_articles",
-                         data: { target_article_ids: [article.id], target_user_id: user.id })
-      get "#{admin_user_path(user.id)}?tab=unpublish_logs"
-      expect(response.body).to include("Unpublished by")
-      expect(response.body).to include(CGI.escapeHTML(article.title))
-    end
-
-    it "displays a label if an unpublished post was republished" do
-      article = create(:article, user: user, published: true)
-      create(:audit_log, user: admin, slug: "unpublish_all_articles",
-                         data: { target_article_ids: [article.id], target_user_id: user.id })
-      get "#{admin_user_path(user.id)}?tab=unpublish_logs"
-      expect(response.body).to include(CGI.escapeHTML(article.title))
-      expect(response.body).to include("(was republished)")
-    end
-
-    it "displays nothing on unpublish_alls tab if it the log doesn't exist" do
+    it "renders empty state and displays unpublished and republished posts on unpublish_alls tab",
+       :aggregate_failures do
       get "#{admin_user_path(user.id)}?tab=unpublish_logs"
       expect(response).to be_successful
       expect(response.body).not_to include("Unpublished by")
+
+      unpublished_article = create(:article, user: user, published: false, with_tags: false, with_main_image: false)
+      republished_article = create(:article, user: user, published: true, with_tags: false, with_main_image: false)
+      create(:audit_log, user: admin, slug: "unpublish_all_articles",
+                         data: { target_article_ids: [unpublished_article.id, republished_article.id],
+                                 target_user_id: user.id })
+
+      get "#{admin_user_path(user.id)}?tab=unpublish_logs"
+      expect(response.body).to include("Unpublished by")
+      expect(response.body).to include(CGI.escapeHTML(unpublished_article.title))
+      expect(response.body).to include(CGI.escapeHTML(republished_article.title))
+      expect(response.body).to include("(was republished)")
+    end
+
+    it "does not execute queries for inactive tabs when rendering the overview tab", :aggregate_failures do
+      user.id
+      inactive_tab_queries = []
+      subscriber = lambda do |_name, _started, _finished, _unique_id, payload|
+        next if payload[:name] == "SCHEMA"
+
+        sql = payload[:sql]
+        if sql.match?(/FROM "(?:feedback_messages|reactions|notes|email_authorizations)"/) ||
+            sql.match?(/SELECT "articles"|SELECT "comments"/)
+          inactive_tab_queries << sql
+        end
+      end
+
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        get admin_user_path(user.id)
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(inactive_tab_queries).to be_empty
+    end
+
+    it "bounds and trims columns when rendering the 'Articles' and 'Comments' tabs", :aggregate_failures do
+      article = create(:article, user: user, published: true, title: "Scoped Admin Post")
+      comment = create(:comment, user: user, commentable: article, body_markdown: "Scoped Admin Comment")
+
+      article_queries = []
+      ActiveSupport::Notifications.subscribed(
+        lambda { |*, payload|
+          sql = payload[:sql]
+          article_queries << sql if sql.include?('FROM "articles"') && sql.exclude?("COUNT(*)")
+        },
+        "sql.active_record",
+      ) do
+        get "#{admin_user_path(user.id)}?tab=articles"
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Scoped Admin Post")
+      expect(article_queries).not_to be_empty
+      expect(article_queries).to all(include("LIMIT"))
+      expected_article_select =
+        'SELECT "articles"."id", "articles"."title", "articles"."path", ' \
+        '"articles"."published_at", "articles"."created_at"'
+      expect(article_queries).to include(a_string_including(expected_article_select))
+      expect(article_queries.join(" ")).not_to include('"articles".*')
+      expect(article_queries.join(" ")).not_to include("body_markdown")
+
+      comment_queries = []
+      ActiveSupport::Notifications.subscribed(
+        lambda { |*, payload|
+          sql = payload[:sql]
+          comment_queries << sql if sql.include?('FROM "comments"') && sql.exclude?("COUNT(*)")
+        },
+        "sql.active_record",
+      ) do
+        get "#{admin_user_path(user.id)}?tab=comments"
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Scoped Admin Comment")
+      expect(response.body).to include(comment.path)
+      expect(comment_queries).not_to be_empty
+      expect(comment_queries).to all(include("LIMIT"))
+      expect(comment_queries).to include(
+        a_string_including(
+          'SELECT "comments"."id", "comments"."user_id", "comments"."body_markdown", "comments"."created_at"',
+        ),
+      )
+      expect(comment_queries.join(" ")).not_to include('"comments".*')
+      expect(comment_queries.join(" ")).not_to include("processed_html")
     end
   end
 
@@ -146,11 +360,9 @@ RSpec.describe "/admin/member_manager/users" do
     end
 
     context "when interacting via a browser" do
-      it "returns not found for non existing users" do
+      it "handles missing users, delivery errors, and sends an email", :aggregate_failures do
         expect { post send_email_admin_user_path(9999), params: params }.to raise_error(ActiveRecord::RecordNotFound)
-      end
 
-      it "fails sending the email if an error occurs", :aggregate_failures do
         allow(NotifyMailer).to receive(:with).with(params).and_return(mailer)
         allow(mailer).to receive(:user_contact_email).and_return(message_delivery)
         allow(message_delivery).to receive(:deliver_now).and_return(false)
@@ -161,9 +373,9 @@ RSpec.describe "/admin/member_manager/users" do
 
         expect(response).to redirect_to(admin_user_path)
         expect(flash[:danger]).to include("failed")
-      end
 
-      it "sends an email to the user", :aggregate_failures do
+        allow(NotifyMailer).to receive(:with).and_call_original
+
         assert_emails(1) do
           post send_email_admin_user_path(user.id), params: params
         end
@@ -178,13 +390,11 @@ RSpec.describe "/admin/member_manager/users" do
     end
 
     context "when interacting via ajax" do
-      it "returns not found for non existing users" do
+      it "handles missing users, delivery errors, and sends an email", :aggregate_failures do
         expect do
           post send_email_admin_user_path(9999), params: params, xhr: true
         end.to raise_error(ActiveRecord::RecordNotFound)
-      end
 
-      it "fails sending the email if an error occurs", :aggregate_failures do
         allow(NotifyMailer).to receive(:with).with(params).and_return(mailer)
         allow(mailer).to receive(:user_contact_email).and_return(message_delivery)
         allow(message_delivery).to receive(:deliver_now).and_return(false)
@@ -195,9 +405,9 @@ RSpec.describe "/admin/member_manager/users" do
 
         expect(response).to have_http_status(:service_unavailable)
         expect(response.parsed_body["error"]).to include("failed")
-      end
 
-      it "sends an email to the user", :aggregate_failures do
+        allow(NotifyMailer).to receive(:with).and_call_original
+
         assert_emails(1) do
           post send_email_admin_user_path(user.id), params: params, xhr: true
         end
@@ -221,56 +431,38 @@ RSpec.describe "/admin/member_manager/users" do
     end
 
     context "when interacting via a browser" do
-      it "returns not found for non-existing users" do
+      it "handles missing users, delivery errors, and successful confirmation emails", :aggregate_failures do
         expect do
           post send_email_confirmation_admin_user_path(9999)
         end.to raise_error(ActiveRecord::RecordNotFound)
-      end
 
-      it "fails sending the confirmation email if an error occurs" do
         allow(User).to receive(:find).with(user.id.to_s).and_return(user)
         allow(user).to receive(:send_confirmation_instructions).and_return(false)
-
         post send_email_confirmation_admin_user_path(user)
-
         expect(response).to redirect_to(admin_user_path(user))
         expect(flash[:danger]).to include("failed")
-      end
 
-      it "sends the confirmation email successfully" do
-        allow(User).to receive(:find).with(user.id.to_s).and_return(user)
         allow(user).to receive(:send_confirmation_instructions).and_return(true)
-
         post send_email_confirmation_admin_user_path(user)
-
         expect(response).to redirect_to(admin_user_path(user))
         expect(flash[:success]).to include("sent")
       end
     end
 
     context "when interacting via AJAX" do
-      it "returns not found for non-existing users" do
+      it "handles missing users, delivery errors, and successful confirmation emails", :aggregate_failures do
         expect do
           post send_email_confirmation_admin_user_path(9999), xhr: true
         end.to raise_error(ActiveRecord::RecordNotFound)
-      end
 
-      it "fails sending the confirmation email if an error occurs" do
         allow(User).to receive(:find).with(user.id.to_s).and_return(user)
         allow(user).to receive(:send_confirmation_instructions).and_return(false)
-
         post send_email_confirmation_admin_user_path(user), xhr: true
-
         expect(response).to have_http_status(:service_unavailable)
         expect(response.parsed_body["error"]).to include("failed")
-      end
 
-      it "sends the confirmation email successfully" do
-        allow(User).to receive(:find).with(user.id.to_s).and_return(user)
         allow(user).to receive(:send_confirmation_instructions).and_return(true)
-
         post send_email_confirmation_admin_user_path(user), xhr: true
-
         expect(response).to have_http_status(:ok)
         expect(response.parsed_body["result"]).to include("sent")
       end
@@ -286,13 +478,11 @@ RSpec.describe "/admin/member_manager/users" do
     end
 
     context "when interacting via a browser" do
-      it "returns not found for non existing users" do
+      it "handles missing users, delivery errors, and sends a verification email", :aggregate_failures do
         expect do
-          post verify_email_ownership_admin_user_path(9999), params: { user_id: user.id }
+          post verify_email_ownership_admin_user_path(9999)
         end.to raise_error(ActiveRecord::RecordNotFound)
-      end
 
-      it "fails sending the email if an error occurs", :aggregate_failures do
         allow(VerificationMailer).to receive(:with).with(user_id: user.id.to_s).and_return(mailer)
         allow(mailer).to receive(:account_ownership_verification_email).and_return(message_delivery)
         allow(message_delivery).to receive(:deliver_now).and_return(false)
@@ -303,19 +493,15 @@ RSpec.describe "/admin/member_manager/users" do
 
         expect(response).to redirect_to(admin_user_path)
         expect(flash[:danger]).to include("failed")
-      end
 
-      it "sends an email", :aggregate_failures do
+        allow(VerificationMailer).to receive(:with).and_call_original
+
         assert_emails(1) do
           post verify_email_ownership_admin_user_path(user), params: { user_id: user.id }
         end
 
         expect(response).to redirect_to(admin_user_path)
         expect(flash[:success]).to include("sent")
-      end
-
-      it "allows a user to verify email ownership", :aggregate_failures do
-        post verify_email_ownership_admin_user_path(user), params: { user_id: user.id }
 
         path = verify_email_authorizations_path(
           confirmation_token: user.email_authorizations.first.confirmation_token,
@@ -336,13 +522,11 @@ RSpec.describe "/admin/member_manager/users" do
     end
 
     context "when interacting via ajax" do
-      it "returns not found for non existing users" do
+      it "handles missing users, delivery errors, and sends a verification email", :aggregate_failures do
         expect do
-          post verify_email_ownership_admin_user_path(9999), params: { user_id: user.id }, xhr: true
+          post verify_email_ownership_admin_user_path(9999), xhr: true
         end.to raise_error(ActiveRecord::RecordNotFound)
-      end
 
-      it "fails sending the email if an error occurs", :aggregate_failures do
         allow(VerificationMailer).to receive(:with).with(user_id: user.id.to_s).and_return(mailer)
         allow(mailer).to receive(:account_ownership_verification_email).and_return(message_delivery)
         allow(message_delivery).to receive(:deliver_now).and_return(false)
@@ -353,19 +537,15 @@ RSpec.describe "/admin/member_manager/users" do
 
         expect(response).to have_http_status(:service_unavailable)
         expect(response.parsed_body["error"]).to include("failed")
-      end
 
-      it "sends an email", :aggregate_failures do
+        allow(VerificationMailer).to receive(:with).and_call_original
+
         assert_emails(1) do
           post verify_email_ownership_admin_user_path(user), params: { user_id: user.id }, xhr: true
         end
 
         expect(response).to have_http_status(:ok)
         expect(response.parsed_body["result"]).to include("sent")
-      end
-
-      it "allows a user to verify email ownership", :aggregate_failures do
-        post verify_email_ownership_admin_user_path(user), params: { user_id: user.id }, xhr: true
 
         path = verify_email_authorizations_path(
           confirmation_token: user.email_authorizations.first.confirmation_token,
@@ -388,47 +568,39 @@ RSpec.describe "/admin/member_manager/users" do
 
   describe "POST /admin/member_manager/users/:id/unpublish_all_articles" do
     let(:target_user) { create(:user) }
-    let!(:target_articles) { create_list(:article, 3, user: target_user, published: true) }
-    let!(:target_comments) { create_list(:comment, 3, user: target_user) }
+    let(:target_articles) { create_list(:article, 2, user: target_user, published: true, with_tags: false) }
+    let(:other_article) { create(:article, user: admin, published: true, with_tags: false) }
+    let(:target_comments) do
+      [*target_articles, other_article].map do |article|
+        create(:comment, user: target_user, commentable: article)
+      end
+    end
 
-    it "creates a corresponding note if note content passed" do
+    it "enqueues UnpublishAllArticlesWorker and creates a corresponding note when content is passed",
+       :aggregate_failures do
+      allow(Moderator::UnpublishAllArticlesWorker).to receive(:perform_async)
       text = "The articles were not interesting"
+
       expect do
         post unpublish_all_articles_admin_user_path(target_user.id, note: { content: text })
       end.to change(Note, :count).by(1)
+
+      expect(Moderator::UnpublishAllArticlesWorker).to have_received(:perform_async).with(
+        target_user.id, admin.id, "moderator"
+      )
       note = target_user.notes.last
       expect(note.content).to eq(text)
       expect(note.reason).to eq("unpublish_all_articles")
       expect(note.author_id).to eq(admin.id)
     end
 
-    it "unpublishes all articles" do
-      allow(Moderator::UnpublishAllArticlesWorker).to receive(:perform_async)
-      post unpublish_all_articles_admin_user_path(target_user.id)
-      expect(Moderator::UnpublishAllArticlesWorker).to have_received(:perform_async).with(target_user.id, admin.id,
-                                                                                          "moderator")
-    end
-
-    it "unpublishes users comments and posts" do
-      # User's articles are published and comments exist
-      expect(target_articles.map(&:published?)).to contain_exactly(true, true, true)
-      expect(target_comments.map(&:deleted)).to contain_exactly(false, false, false)
-
-      sidekiq_perform_enqueued_jobs(only: Moderator::UnpublishAllArticlesWorker) do
-        post unpublish_all_articles_admin_user_path(target_user.id)
-      end
-
-      # Ensure article's aren't published and comments deleted
-      # (with boolean attribute so they can be reverted if needed)
-      expect(target_articles.map { |a| a.reload.published? }).to contain_exactly(false, false, false)
-      expect(target_comments.map { |c| c.reload.deleted? }).to contain_exactly(true, true, true)
-    end
-
-    it "creates a log record" do
+    it "unpublishes user's comments and posts and creates an audit log record", :aggregate_failures do
       Audit::Subscribe.listen :moderator
 
-      create(:article, user: target_user, published: false)
-      create(:comment, user: target_user, deleted: true)
+      expect(target_articles.map(&:published?)).to contain_exactly(true, true)
+      expect(target_comments.map(&:deleted)).to contain_exactly(false, false, false)
+      create(:article, user: target_user, published: false, with_tags: false)
+      create(:comment, user: target_user, commentable: target_articles.first, deleted: true)
 
       expect do
         sidekiq_perform_enqueued_jobs(only: Moderator::UnpublishAllArticlesWorker) do
@@ -436,16 +608,64 @@ RSpec.describe "/admin/member_manager/users" do
         end
       end.to change(AuditLog, :count).by(1)
 
+      expect(target_articles.map { |a| a.reload.published? }).to contain_exactly(false, false)
+      expect(target_comments.map { |c| c.reload.deleted? }).to contain_exactly(true, true, true)
+
       log = AuditLog.last
       expect(log.category).to eq(AuditLog::MODERATOR_AUDIT_LOG_CATEGORY)
       expect(log.data["action"]).to eq("unpublish_all_articles")
       expect(log.user_id).to eq(admin.id)
-
-      # These ids match the affected articles/comments and not the ones created above
       expect(log.data["target_article_ids"]).to match_array(target_articles.map(&:id))
       expect(log.data["target_comment_ids"]).to match_array(target_comments.map(&:id))
-
+    ensure
       Audit::Subscribe.forget :moderator
+    end
+  end
+
+  describe "PATCH /admin/member_manager/users/:id/update_email" do
+    it "returns not found for non-existing users" do
+      expect do
+        patch update_email_admin_user_path(9999), params: { user: { email: "new@example.com" } }
+      end.to raise_error(ActiveRecord::RecordNotFound)
+    end
+
+    it "updates the user's email bypassing Devise reconfirmation and records an audit note", :aggregate_failures do
+      old_email = user.email
+
+      expect do
+        patch update_email_admin_user_path(user), params: { user: { email: "updated@example.com" } }
+      end.to change(Note, :count).by(1)
+
+      expect(response).to redirect_to(admin_user_path(user))
+      expect(flash[:success]).to be_present
+
+      user.reload
+      expect(user.email).to eq("updated@example.com")
+      expect(user.unconfirmed_email).to be_nil
+
+      note = user.notes.last
+      expect(note.reason).to eq("Update Email")
+      expect(note.content).to include(old_email)
+      expect(note.content).to include("updated@example.com")
+      expect(note.author_id).to eq(admin.id)
+    end
+
+    # update_columns bypasses the Trackable after_commit, so the controller
+    # must emit explicitly or Core never learns the new address.
+    it "emits user_updated to the DEV -> Core sync" do
+      allow(Trackable::Registry).to receive(:active_names).and_return([:any])
+      allow(Trackable::DispatchWorker).to receive(:perform_async)
+      Settings::General.customerio_cdp_enabled = true
+      FeatureFlag.enable(:dev_core_user_sync, FeatureFlag::Actor[user])
+
+      with_trackable_events do
+        patch update_email_admin_user_path(user), params: { user: { email: "updated@example.com" } }
+      end
+
+      expect(Trackable::DispatchWorker).to have_received(:perform_async)
+        .with(anything, "user_updated", [user.id], hash_including("email" => "updated@example.com"), anything)
+    ensure
+      FeatureFlag.remove(:dev_core_user_sync)
     end
   end
 
@@ -461,42 +681,146 @@ RSpec.describe "/admin/member_manager/users" do
       allow(Settings::Authentication).to receive(:providers).and_return(Authentication::Providers.available)
     end
 
-    it "removes the given identity" do
-      identity = user.identities.first
-
-      delete remove_identity_admin_user_path(user.id), params: { user: { identity_id: identity.id } }
-
-      expect { identity.reload }.to raise_error(ActiveRecord::RecordNotFound)
-    end
-
-    it "updates their social account's username to nil" do
-      identity = user.identities.first
-
-      delete remove_identity_admin_user_path(user.id), params: { user: { identity_id: identity.id } }
-
-      expect(user.public_send("#{identity.provider}_username")).to be_nil
-    end
-
-    it "does not remove GitHub repositories if the removed identity is not GitHub" do
-      create(:github_repo, user: user)
-
-      identity = user.identities.twitter.first
-
-      expect do
-        delete remove_identity_admin_user_path(user.id), params: { user: { identity_id: identity.id } }
-      end.not_to change(user.github_repos, :count)
-    end
-
-    it "removes GitHub repositories if the removed identity is GitHub" do
+    it "removes identities, clears social usernames, and deletes GitHub repos only for GitHub", :aggregate_failures do
       repo = create(:github_repo, user: user)
 
-      identity = user.identities.github.first
-
+      twitter_identity = user.identities.twitter.first
       expect do
-        delete remove_identity_admin_user_path(user.id), params: { user: { identity_id: identity.id } }
-      end.to change(user.github_repos, :count).by(-1)
+        delete remove_identity_admin_user_path(user.id), params: { user: { identity_id: twitter_identity.id } }
+      end.not_to change(user.github_repos, :count)
+      expect { twitter_identity.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(user.reload.twitter_username).to be_nil
 
+      github_identity = user.identities.github.first
+      expect do
+        delete remove_identity_admin_user_path(user.id), params: { user: { identity_id: github_identity.id } }
+      end.to change(user.github_repos, :count).by(-1)
+      expect { github_identity.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(user.reload.github_username).to be_nil
       expect(GithubRepo.exists?(id: repo.id)).to be(false)
+    end
+  end
+
+  describe "POST /admin/member_manager/users/:id/confirm_email" do
+    let(:unconfirmed_user) { create(:user, confirmed_at: nil) }
+
+    context "when interacting via a browser" do
+      it "handles missing users, confirms unconfirmed users with an audit note, and handles already confirmed users",
+         :aggregate_failures do
+        expect do
+          post confirm_email_admin_user_path(9999)
+        end.to raise_error(ActiveRecord::RecordNotFound)
+
+        expect(unconfirmed_user.confirmed?).to be(false)
+
+        expect do
+          post confirm_email_admin_user_path(unconfirmed_user)
+        end.to change(Note, :count).by(1)
+
+        expect(unconfirmed_user.reload.confirmed?).to be(true)
+        expect(response).to redirect_to(admin_user_path(unconfirmed_user))
+        expect(flash[:success]).to be_present
+
+        note = unconfirmed_user.notes.last
+        expect(note.reason).to eq("email_confirmed")
+        expect(note.content).to include("manually confirmed by #{admin.username}")
+        expect(note.author_id).to eq(admin.id)
+
+        post confirm_email_admin_user_path(unconfirmed_user)
+        expect(response).to redirect_to(admin_user_path(unconfirmed_user))
+      end
+    end
+
+    context "when interacting via AJAX" do
+      it "handles missing users and confirms unconfirmed users with an audit note via AJAX", :aggregate_failures do
+        expect do
+          post confirm_email_admin_user_path(9999), xhr: true
+        end.to raise_error(ActiveRecord::RecordNotFound)
+
+        expect(unconfirmed_user.confirmed?).to be(false)
+
+        expect do
+          post confirm_email_admin_user_path(unconfirmed_user), xhr: true
+        end.to change(Note, :count).by(1)
+
+        expect(unconfirmed_user.reload.confirmed?).to be(true)
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body["result"]).to be_present
+
+        note = unconfirmed_user.notes.last
+        expect(note.reason).to eq("email_confirmed")
+        expect(note.content).to include("manually confirmed by #{admin.username}")
+      end
+    end
+  end
+
+  describe "POST /admin/member_manager/users/:id/confirm_pending_email" do
+    let(:user_with_pending_email) do
+      u = create(:user, confirmed_at: Time.current)
+      u.update_columns(unconfirmed_email: "newemail@example.com")
+      u
+    end
+
+    context "when interacting via a browser" do
+      it "handles missing users, confirms pending email with an audit note, and fails when none is pending",
+         :aggregate_failures do
+        expect do
+          post confirm_pending_email_admin_user_path(9999)
+        end.to raise_error(ActiveRecord::RecordNotFound)
+
+        old_email = user_with_pending_email.email
+
+        expect do
+          post confirm_pending_email_admin_user_path(user_with_pending_email)
+        end.to change(Note, :count).by(1)
+
+        user_with_pending_email.reload
+        expect(user_with_pending_email.email).to eq("newemail@example.com")
+        expect(user_with_pending_email.unconfirmed_email).to be_nil
+        expect(user_with_pending_email.confirmed_at).to be_present
+        expect(response).to redirect_to(admin_user_path(user_with_pending_email))
+        expect(flash[:success]).to be_present
+
+        note = user_with_pending_email.notes.last
+        expect(note.reason).to eq("pending_email_confirmed")
+        expect(note.content).to include(old_email)
+        expect(note.content).to include("newemail@example.com")
+        expect(note.author_id).to eq(admin.id)
+
+        post confirm_pending_email_admin_user_path(user_with_pending_email)
+        expect(flash[:danger]).to be_present
+      end
+
+      # update_columns bypasses the Trackable after_commit, so the controller
+      # must emit explicitly or Core never learns the swapped address.
+      it "emits user_updated to the DEV -> Core sync" do
+        allow(Trackable::Registry).to receive(:active_names).and_return([:any])
+        allow(Trackable::DispatchWorker).to receive(:perform_async)
+        Settings::General.customerio_cdp_enabled = true
+        FeatureFlag.enable(:dev_core_user_sync, FeatureFlag::Actor[user_with_pending_email])
+
+        with_trackable_events do
+          post confirm_pending_email_admin_user_path(user_with_pending_email)
+        end
+
+        expect(Trackable::DispatchWorker).to have_received(:perform_async)
+          .with(anything, "user_updated", [user_with_pending_email.id],
+                hash_including("email" => "newemail@example.com"), anything)
+      ensure
+        FeatureFlag.remove(:dev_core_user_sync)
+      end
+    end
+
+    context "when interacting via AJAX" do
+      it "confirms the pending email change successfully" do
+        post confirm_pending_email_admin_user_path(user_with_pending_email), xhr: true
+
+        user_with_pending_email.reload
+        expect(user_with_pending_email.email).to eq("newemail@example.com")
+        expect(user_with_pending_email.unconfirmed_email).to be_nil
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body["result"]).to be_present
+      end
     end
   end
 
@@ -514,6 +838,457 @@ RSpec.describe "/admin/member_manager/users" do
       sign_in admin
       post export_data_admin_user_path(user), params: { send_to_admin: "true" }
       expect(response).to redirect_to admin_user_path(user)
+    end
+  end
+
+  describe "PATCH /admin/member_manager/users/:id/update_profile" do
+    let(:upload) { fixture_file_upload("800x600.png", "image/png") }
+
+    before { user.update!(profile_image: upload) }
+
+    it "hides image controls, preserves images on text-only edits, and forbids image changes for an admin",
+       :aggregate_failures do
+      sign_in create(:user, :admin)
+      previous_image = user[:profile_image]
+
+      get admin_user_path(user)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include('name="user[profile_image]"', 'name="user[remove_profile_image]"')
+
+      patch update_profile_admin_user_path(user), params: { user: { name: "Updated Name" } }
+      expect(user.reload.name).to eq("Updated Name")
+      expect(user[:profile_image]).to eq(previous_image)
+
+      replacement = fixture_file_upload("podcast.png", "image/png")
+
+      [{ profile_image: replacement }, { remove_profile_image: "1" }].each do |attributes|
+        expect do
+          patch update_profile_admin_user_path(user), params: { user: attributes }
+        end.to raise_error(Pundit::NotAuthorizedError)
+      end
+
+      expect(user.reload[:profile_image]).to eq(previous_image)
+    end
+
+    it "leaves the image unchanged if no image action is selected" do
+      expect do
+        patch update_profile_admin_user_path(user), params: {
+          user: { profile_image: "", remove_profile_image: "0" }
+        }
+      end.not_to change { user.reload[:profile_image] }
+    end
+  end
+
+  describe "audit log creation" do
+    before { Audit::Subscribe.listen :moderator }
+
+    after { Audit::Subscribe.forget :moderator }
+
+    def expect_moderator_log(action, **expected_data)
+      log = AuditLog.last
+      expect(log.category).to eq(AuditLog::MODERATOR_AUDIT_LOG_CATEGORY)
+      expect(log.user_id).to eq(admin.id)
+      expect(log.data).to include("action" => action, "target_user_id" => user.id, **expected_data.stringify_keys)
+    end
+
+    it "audits image replacement and reset for a super admin and ignores rejected uploads", :aggregate_failures do
+      user.update!(profile_image: fixture_file_upload("800x600.png", "image/png"))
+      previous_image = user[:profile_image]
+
+      patch update_profile_admin_user_path(user), params: {
+        user: { profile_image: fixture_file_upload("podcast.png", "image/png") }
+      }
+
+      expect(response).to redirect_to(admin_user_path(user))
+      current_image = user.reload[:profile_image]
+      expect(current_image).to be_present
+      expect(current_image).not_to eq(previous_image)
+      changes = "profile_image: '#{previous_image}' -> '#{current_image}'"
+      expect_moderator_log("update_profile", changes: include(changes))
+      expect(user.notes.last.content).to include(changes)
+
+      expect do
+        patch update_profile_admin_user_path(user), params: {
+          user: { profile_image: fixture_file_upload("article_published.txt", "text/plain") }
+        }
+      end.not_to change(AuditLog, :count)
+
+      patch update_profile_admin_user_path(user), params: { user: { remove_profile_image: "1" } }
+
+      expect(response).to redirect_to(admin_user_path(user))
+      expect(user.reload[:profile_image]).to be_blank
+      changes = "profile_image: '#{current_image}' -> (blank)"
+      expect_moderator_log("update_profile", changes: include(changes))
+      expect(user.notes.last.content).to include(changes)
+    end
+
+    it "creates audit log records for email, profile, reputation, and max_score actions", :aggregate_failures do
+      expect do
+        patch update_email_admin_user_path(user), params: { user: { email: "audit@example.com" } }
+      end.to change(AuditLog, :count).by(1)
+      expect_moderator_log("update_email", new_email: "audit@example.com")
+
+      expect do
+        patch update_profile_admin_user_path(user), params: { user: { name: "New Name" } }
+      end.to change(AuditLog, :count).by(1)
+      expect_moderator_log("update_profile", changes: be_present)
+
+      user.update_columns(unconfirmed_email: "pending@example.com")
+      expect do
+        post confirm_pending_email_admin_user_path(user)
+      end.to change(AuditLog, :count).by(1)
+      expect_moderator_log("confirm_pending_email", new_email: "pending@example.com")
+
+      expect do
+        patch reputation_modifier_admin_user_path(user), params: { user: { reputation_modifier: 2.0 } }
+      end.to change(AuditLog, :count).by(1)
+      expect_moderator_log("reputation_modifier")
+
+      expect do
+        patch max_score_admin_user_path(user), params: { user: { max_score: 50 } }
+      end.to change(AuditLog, :count).by(1)
+      expect_moderator_log("max_score")
+
+      user.update_columns(confirmed_at: nil)
+      expect do
+        post confirm_email_admin_user_path(user)
+      end.to change(AuditLog, :count).by(1)
+      expect_moderator_log("confirm_email")
+    end
+
+    describe "DELETE /admin/member_manager/users/:id/remove_identity" do
+      it "creates an audit log record" do
+        omniauth_mock_providers_payload
+        allow(Settings::Authentication).to receive(:providers).and_return(Authentication::Providers.available)
+        identity_user = create(:user, :with_identity, uid: rand(1_000_000).to_s)
+        identity = identity_user.identities.first
+
+        expect do
+          delete remove_identity_admin_user_path(identity_user.id),
+                 params: { user: { identity_id: identity.id } }
+        end.to change(AuditLog, :count).by(1)
+
+        log = AuditLog.last
+        expect(log.category).to eq(AuditLog::MODERATOR_AUDIT_LOG_CATEGORY)
+        expect(log.user_id).to eq(admin.id)
+        expect(log.data["action"]).to eq("remove_identity")
+        expect(log.data["target_user_id"]).to eq(identity_user.id)
+        expect(log.data["provider"]).to eq(identity.provider)
+      end
+    end
+
+    describe "PATCH /admin/member_manager/users/:id/update_password and POST /send_password_reset" do
+      it "creates audit log records without logging sensitive password parameters", :aggregate_failures do
+        expect do
+          patch update_password_admin_user_path(user.id), params: {
+            user: { password: "new-password-123", password_confirmation: "new-password-123" }
+          }
+        end.to change(AuditLog, :count).by(1)
+
+        log = AuditLog.last
+        expect(log.category).to eq(AuditLog::MODERATOR_AUDIT_LOG_CATEGORY)
+        expect(log.user_id).to eq(admin.id)
+        expect(log.data["action"]).to eq("update_password")
+        expect(log.data["target_user_id"]).to eq(user.id)
+        expect(log.data.to_s).not_to include("new-password-123")
+
+        expect do
+          post send_password_reset_admin_user_path(user.id)
+        end.to change(AuditLog, :count).by(1)
+
+        log = AuditLog.last
+        expect(log.category).to eq(AuditLog::MODERATOR_AUDIT_LOG_CATEGORY)
+        expect(log.user_id).to eq(admin.id)
+        expect(log.data["action"]).to eq("send_password_reset")
+        expect(log.data["target_user_id"]).to eq(user.id)
+      end
+    end
+  end
+
+  describe "GET /admin/member_manager/users/:id?tab=audit_log" do
+    it "displays the empty state and filters audit logs by default (by_user), filter=by_user, and filter=on_user",
+       :aggregate_failures do
+      get "#{admin_user_path(user.id)}?tab=audit_log"
+      expect(response).to be_successful
+      expect(response.body).to include("Audit Log")
+      expect(response.body).to include("No audit log entries found")
+
+      create(:audit_log, user: user, category: AuditLog::MODERATOR_AUDIT_LOG_CATEGORY,
+                         slug: "test_actor_action", data: { "action" => "test_actor_action" })
+      create(:audit_log, user: admin, category: AuditLog::MODERATOR_AUDIT_LOG_CATEGORY,
+                         slug: "user_status",
+                         data: { "action" => "user_status", "target_user_id" => user.id })
+
+      get "#{admin_user_path(user.id)}?tab=audit_log"
+      expect(response.body).to include("Test actor action")
+      expect(response.body).not_to include("User status")
+
+      get "#{admin_user_path(user.id)}?tab=audit_log&filter=by_user"
+      expect(response.body).to include("Test actor action")
+      expect(response.body).not_to include("User status")
+
+      get "#{admin_user_path(user.id)}?tab=audit_log&filter=on_user"
+      expect(response.body).to include("User status")
+      expect(response.body).not_to include("Test actor action")
+    end
+
+    it "paginates audit logs" do
+      stub_const("Admin::UsersController::TAB_PER_PAGE", 1)
+      now = Time.current
+      AuditLog.insert_all(
+        Array.new(2) do
+          { user_id: user.id, category: AuditLog::MODERATOR_AUDIT_LOG_CATEGORY,
+            slug: "test", data: { "action" => "test" }, created_at: now, updated_at: now }
+        end,
+      )
+      get "#{admin_user_path(user.id)}?tab=audit_log"
+      expect(response.body).to include("Next")
+    end
+  end
+
+  describe "GET /admin/member_manager/users/:id?tab=identities" do
+    it "displays the identities tab with user's identities and an empty message when none exist",
+       :aggregate_failures do
+      user = github_user
+      identity = user.identities.first
+      get "#{admin_user_path(user.id)}?tab=identities"
+      expect(response).to be_successful
+      expect(response.body).to include("Connected Auth Identities")
+      expect(response.body).to include(identity.uid)
+      expect(response.body).to include("GitHub")
+
+      user.identities.destroy_all
+      get "#{admin_user_path(user.id)}?tab=identities"
+      expect(response).to be_successful
+      expect(response.body).to include("No auth identities associated with this user.")
+    end
+  end
+
+  describe "GET /admin/member_manager/users/:id activity tabs" do
+    it "displays empty and populated states for badges, reactions, agent sessions, collections, follows, and blocks",
+       :aggregate_failures do
+      get "#{admin_user_path(user.id)}?tab=badges"
+      expect(response).to be_successful
+      expect(response.body).to include("No badges earned or awarded yet.")
+
+      badge = create(:badge, title: "Super Contributor", description: "Awarded for amazing work")
+      create(:badge_achievement, user: user, badge: badge, rewarder: admin)
+      get "#{admin_user_path(user.id)}?tab=badges"
+      expect(response).to be_successful
+      expect(response.body).to include("Badges &amp; Achievements")
+      expect(response.body).to include("Super Contributor")
+      expect(response.body).to include("Awarded for amazing work")
+      expect(response.body).to include(CGI.escapeHTML(admin.name))
+
+      get "#{admin_user_path(user.id)}?tab=reactions"
+      expect(response).to be_successful
+      expect(response.body).to include("No reactions found for this user.")
+
+      article = create(:article, title: "Fascinating Post", with_tags: false)
+      create(:reaction, user: user, reactable: article, category: "like", status: "valid")
+      get "#{admin_user_path(user.id)}?tab=reactions"
+      expect(response).to be_successful
+      expect(response.body).to include("User Reactions")
+      expect(response.body).to include("Like")
+      expect(response.body).to include("Fascinating Post")
+
+      get "#{admin_user_path(user.id)}?tab=agent_sessions"
+      expect(response).to be_successful
+      expect(response.body).to include("No agent sessions found for this user.")
+
+      create(:agent_session, user: user, title: "Refactoring Auth Module", tool_name: "claude_code", published: true)
+      get "#{admin_user_path(user.id)}?tab=agent_sessions"
+      expect(response).to be_successful
+      expect(response.body).to include("Agent Sessions")
+      expect(response.body).to include("Refactoring Auth Module")
+      expect(response.body).to include("Claude Code")
+      expect(response.body).to include("Published")
+
+      get "#{admin_user_path(user.id)}?tab=collections"
+      expect(response).to be_successful
+      expect(response.body).to include("No series or collections found for this user.")
+
+      create(:collection, user: user, title: "Complete Rails Guide", description: "All parts of the guide")
+      get "#{admin_user_path(user.id)}?tab=collections"
+      expect(response).to be_successful
+      expect(response.body).to include("Series &amp; Collections")
+      expect(response.body).to include("Complete Rails Guide")
+      expect(response.body).to include("All parts of the guide")
+
+      other_user = create(:user, name: "Followed Friend")
+      get "#{admin_user_path(user.id)}?tab=follows"
+      expect(response).to be_successful
+      expect(response.body).to include("No follows found.")
+
+      create(:follow, follower: other_user, followable: user)
+      get "#{admin_user_path(user.id)}?tab=follows"
+      expect(response).to be_successful
+      expect(response.body).to include("Follows &amp; Followers")
+      expect(response.body).to include("Followed Friend")
+
+      create(:follow, follower: user, followable: other_user)
+      get "#{admin_user_path(user.id)}?tab=follows&filter=following"
+      expect(response).to be_successful
+      expect(response.body).to include("Followed Friend")
+
+      blocked_user = create(:user, name: "Blocked Spammer")
+      get "#{admin_user_path(user.id)}?tab=blocks"
+      expect(response).to be_successful
+      expect(response.body).to include("No user blocks found.")
+
+      UserBlock.create!(blocker: user, blocked: blocked_user, config: "default")
+      get "#{admin_user_path(user.id)}?tab=blocks"
+      expect(response).to be_successful
+      expect(response.body).to include("User Blocks")
+      expect(response.body).to include("Blocked Spammer")
+
+      get "#{admin_user_path(blocked_user.id)}?tab=blocks&filter=blocked_by"
+      expect(response).to be_successful
+      expect(response.body).to include(CGI.escapeHTML(user.name))
+    end
+  end
+
+  describe "Admin::UsersController#show query bounds and tab scoping" do
+    let(:capture_sql) do
+      lambda do |&block|
+        queries = []
+        subscriber = lambda do |_name, _started, _finished, _unique_id, payload|
+          next if payload[:name] == "SCHEMA"
+
+          queries << payload[:sql]
+        end
+        ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record", &block)
+        queries
+      end
+    end
+
+    it "bounds and memoizes admin delete activity limit checks on show", :aggregate_failures do
+      # A non-super admin evaluates the activity limit in both admin_delete? and the delete form.
+      user.id
+      sign_in create(:user, :admin)
+      queries = capture_sql.call { get admin_user_path(user.id) }
+
+      expect(response).to be_successful
+      article_count_queries = queries.select { |sql| sql.include?('FROM "articles"') && sql.include?("COUNT(*)") }
+      comment_count_queries = queries.select { |sql| sql.include?('FROM "comments"') && sql.include?("COUNT(*)") }
+      expect(article_count_queries.size).to eq(1)
+      expect(article_count_queries.first).to include("LIMIT")
+      expect(comment_count_queries.size).to eq(1)
+      expect(comment_count_queries.first).to include("LIMIT")
+    end
+
+    it "counts valid flags beyond the displayed flag rows on the flags tab", :aggregate_failures do
+      stub_const("Admin::UsersController::TAB_RECORDS_LIMIT", 1)
+      create(:reaction, category: "vomit", reactable: user, user: admin, status: "valid",
+                        created_at: 2.days.ago)
+      create(:reaction, category: "vomit", reactable: user, user: create(:user, :admin), status: "invalid")
+
+      get "#{admin_user_path(user.id)}?tab=flags"
+
+      expect(response).to be_successful
+      flag_card = Nokogiri::HTML(response.body).css("span[title]")
+        .detect { |node| node["title"] == I18n.t("views.moderations.actions.vomit") }
+      expect(flag_card&.at_css(".fs-s")&.text&.strip).to eq("1")
+    end
+
+    it "loads content flags via indexed joins with trimmed preloads and no comment N+1s on the flags tab",
+       :aggregate_failures do
+      flagged_article = create(:article, user: user, title: "Flagged Post", with_tags: false, with_main_image: false)
+      target_a = create(:article, title: "Target Post A", with_tags: false, with_main_image: false)
+      target_b = create(:article, title: "Target Post B", with_tags: false, with_main_image: false)
+      comment_a = create(:comment, user: user, commentable: target_a)
+      comment_b = create(:comment, user: user, commentable: target_b)
+
+      create(:reaction, category: "vomit", reactable: flagged_article, user: admin, status: "valid",
+                        created_at: 2.hours.ago)
+      create(:reaction, category: "vomit", reactable: comment_a, user: admin, status: "valid",
+                        created_at: 1.hour.ago)
+      create(:reaction, category: "vomit", reactable: comment_b, user: admin, status: "valid",
+                        created_at: 3.hours.ago)
+      create(:reaction, category: "vomit", reactable: user, user: admin, status: "valid")
+
+      queries = capture_sql.call { get "#{admin_user_path(user.id)}?tab=flags" }
+
+      expect(response).to be_successful
+      expect(response.body).to include("Flagged Post", "Target Post A", "Target Post B")
+      expect(response.body.index("Target Post A")).to be < response.body.index("Flagged Post")
+      expect(response.body.index("Flagged Post")).to be < response.body.index("Target Post B")
+
+      reaction_queries = queries.select { |sql| sql.include?('FROM "reactions"') }
+      expect(reaction_queries).to all(satisfy { |sql| sql.exclude?("category ||") })
+      expect(reaction_queries.select { |sql| sql.include?("COUNT(*)") }).to be_empty
+
+      article_selects = queries.select { |sql| sql.include?('FROM "articles"') && sql.exclude?("COUNT(*)") }
+      expect(article_selects.size).to eq(2)
+      expect(article_selects).to all(satisfy { |sql| sql.exclude?('"articles".*') })
+
+      comment_selects = queries.select { |sql| sql.include?('FROM "comments"') && sql.exclude?("COUNT(*)") }
+      expect(comment_selects.size).to eq(1)
+      expect(comment_selects.first).not_to include('"comments".*')
+    end
+
+    it "loads published articles in one published_at-ordered query on the articles tab", :aggregate_failures do
+      published_article = create(:article, user: user, title: "Published Post", published: true, with_tags: false)
+      draft_article = create(:article, user: user, title: "Draft Post", published: false, with_tags: false)
+
+      queries = capture_sql.call { get "#{admin_user_path(user.id)}?tab=articles" }
+
+      expect(response).to be_successful
+      expect(response.body).to include(published_article.title)
+      expect(response.body).not_to include(draft_article.title)
+      article_selects = queries.select { |sql| sql.include?('FROM "articles"') && sql.include?("ORDER BY") }
+      expect(article_selects.size).to eq(1)
+      expect(article_selects.first).to include('"articles"."published_at" DESC')
+    end
+
+    it "loads recent email messages in one column-trimmed query without COUNT(*) on the emails tab",
+       :aggregate_failures do
+      email = create(:email_message, user: user, subject: "Welcome Email", sent_at: 1.day.ago)
+
+      queries = capture_sql.call { get "#{admin_user_path(user.id)}?tab=emails" }
+
+      expect(response).to be_successful
+      expect(response.body).to include(email.subject)
+      email_queries = queries.select { |sql| sql.include?('FROM "ahoy_messages"') }
+      expect(email_queries.size).to eq(1)
+      expect(email_queries.first).not_to include("COUNT(*)")
+      expect(email_queries.first).not_to include('"ahoy_messages".*')
+    end
+
+    it "skips exact COUNT(*) queries when reactions fit on a single page", :aggregate_failures do
+      article = create(:article, title: "Bounded Reaction Post", with_tags: false)
+      create(:reaction, user: user, reactable: article, category: "like", status: "valid")
+
+      queries = capture_sql.call { get "#{admin_user_path(user.id)}?tab=reactions" }
+
+      expect(response).to be_successful
+      expect(response.body).to include("Bounded Reaction Post")
+      reaction_counts = queries.select { |sql| sql.include?('FROM "reactions"') && sql.include?("COUNT(*)") }
+      expect(reaction_counts).to be_empty
+    end
+
+    it "keeps the page past MAX_TAB_PAGINATED_RECORDS reachable via lookahead without COUNT(*)", :aggregate_failures do
+      stub_const("Admin::UsersController::TAB_PER_PAGE", 2)
+      stub_const("Admin::UsersController::MAX_TAB_PAGINATED_RECORDS", 4)
+      oldest_article = create(:article, title: "Oldest Bounded Reaction", with_tags: false)
+      base_time = 2.hours.ago
+      rows = Array.new(5) do |i|
+        {
+          user_id: user.id, reactable_id: oldest_article.id + i, reactable_type: "Article",
+          category: "like", status: "valid", created_at: base_time + i.seconds, updated_at: base_time + i.seconds
+        }
+      end
+      Reaction.insert_all!(rows)
+
+      queries = capture_sql.call { get "#{admin_user_path(user.id)}?tab=reactions&page=2" }
+      expect(response).to be_successful
+      expect(response.body).to include("page=3")
+      expect(queries.select { |sql| sql.include?('FROM "reactions"') && sql.include?("COUNT(*)") }).to be_empty
+
+      get "#{admin_user_path(user.id)}?tab=reactions&page=3"
+      expect(response).to be_successful
+      expect(response.body).to include("Oldest Bounded Reaction")
+      expect(response.body).not_to include("page=4")
     end
   end
 end

@@ -26,7 +26,8 @@ class LinkTag < LiquidTagBase
     path = url.path
 
     # If domain is present in url check if it belongs to the app
-    unless domain.blank? || domain&.casecmp?(Settings::General.app_domain)
+    possible_domains = Subforem.cached_domains + [Settings::General.app_domain]
+    unless domain.blank? || possible_domains.include?(domain.downcase)
       raise StandardError, I18n.t("liquid_tags.link_tag.not_exist_link", slug: slug)
     end
 
@@ -42,14 +43,14 @@ class LinkTag < LiquidTagBase
     user = User.find_by(username: hash[:username])
     return unless user
 
-    user.articles.where(slug: hash[:slug])&.first
+    user.articles.published.find_by(slug: hash[:slug])
   end
 
   def find_article_by_org(hash)
-    org = Organization.find_by(slug: hash[:username])
+    org = Organization.find_by_slug_or_legacy(hash[:username])
     return unless org
 
-    org.articles.where(slug: hash[:slug])&.first
+    org.articles.published.find_by(slug: hash[:slug])
   end
 end
 

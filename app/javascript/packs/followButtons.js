@@ -1,8 +1,17 @@
 import { getInstantClick } from '../topNavigation/utilities';
+import {
+  getCachedFollowButtonStatus,
+  readCachedFollowButtonStatuses,
+  removeCachedFollowButtonStatus,
+  syncBulkCachedFollowButtonStatuses,
+  syncCachedFollowButtonStatus,
+} from '../utilities/followButtonStatusCache';
 import { waitOnBaseData } from '../utilities/waitOnBaseData';
 import { locale } from '@utilities/locale';
 
 /* global showLoginModal  userData  showModalAfterError browserStoreCache */
+
+let observer;
 
 /**
  * Sets the text content of the button to the correct 'Follow' state
@@ -105,11 +114,11 @@ function optimisticallyUpdateButtonUI(button) {
   // We collect all buttons which match the click, and update them all
   const matchingFollowButtons = Array.from(
     document.getElementsByClassName('follow-action-button'),
-  ).filter((button) => {
-    const { info } = button.dataset;
+  ).filter((btn) => {
+    const { info } = btn.dataset;
     if (info) {
-      const { id } = JSON.parse(info);
-      return id === buttonInfo.id;
+      const { id, className } = JSON.parse(info);
+      return id === buttonInfo.id && className === buttonInfo.className;
     }
     return false;
   });
@@ -120,8 +129,18 @@ function optimisticallyUpdateButtonUI(button) {
     switch (newState) {
       case 'follow':
       case 'follow-back':
-        updateFollowButton(matchingButton, newState, buttonInfo);
+        // Clicking when verb is follow/follow-back means we will end up FOLLOWING
+        updateFollowingButton(matchingButton, style);
+        if (newState === 'follow-back') {
+          matchingButton.dataset.wasFollowBack = 'true';
+        }
         break;
+      case 'unfollow': {
+        // end up in a FOLLOW or FOLLOW BACK state
+        const prev = matchingButton.dataset.wasFollowBack === 'true' ? 'follow-back' : 'follow';
+        updateFollowButton(matchingButton, prev, buttonInfo);
+        break;
+      }
       case 'login':
         addButtonFollowText(matchingButton, style);
         break;
@@ -142,7 +161,8 @@ function optimisticallyUpdateButtonUI(button) {
  */
 function updateFollowingButton(button, style) {
   const { name, className } = JSON.parse(button.dataset.info);
-  button.dataset.verb = 'follow';
+  // When UI shows "Following", the next click should UNFOLLOW
+  button.dataset.verb = 'unfollow';
   addButtonFollowingText(button, style);
   button.classList.remove('crayons-btn--primary');
   button.classList.remove('crayons-btn--secondary');
@@ -175,7 +195,7 @@ function updateUserOwnFollowButton(button) {
  * Update the UI of the given button to the 'follow' or 'follow-back' state
  *
  * @param {HTMLElement} button The Follow button to be updated
- * @param {string} newState The new follow state of the button
+ * @param {string} newState The new follow state of the button ('follow' or 'follow-back')
  * @param {Object} buttonInfo The parsed info object obtained from the button's dataset
  * @param {string} buttonInfo.style The style of the follow button (e.g 'small')
  * @param {string} buttonInfo.followStyle The crayons button variant (e.g 'primary')
@@ -183,13 +203,21 @@ function updateUserOwnFollowButton(button) {
 function updateFollowButton(button, newState, buttonInfo) {
   const { style, followStyle } = buttonInfo;
 
-  button.dataset.verb = 'unfollow';
+  // When UI shows "Follow" / "Follow Back", the next click should FOLLOW
+  button.dataset.verb = 'follow';
   button.classList.remove('crayons-btn--outlined');
 
-  if (followStyle === 'primary') {
-    button.classList.add('crayons-btn--primary');
-  } else if (followStyle === 'secondary') {
-    button.classList.add('crayons-btn--secondary');
+  // Only adjust primary/secondary variant if followStyle is explicitly provided.
+  if (followStyle) {
+    // Normalize by clearing existing variants, then apply the requested one.
+    button.classList.remove('crayons-btn--primary');
+    button.classList.remove('crayons-btn--secondary');
+
+    if (followStyle === 'primary') {
+      button.classList.add('crayons-btn--primary');
+    } else if (followStyle === 'secondary') {
+      button.classList.add('crayons-btn--secondary');
+    }
   }
 
   const nextButtonStyle = newState === 'follow-back' ? newState : style;
@@ -204,8 +232,10 @@ function updateFollowButton(button, newState, buttonInfo) {
 function handleFollowButtonClick({ target }) {
   if (
     target.classList.contains('follow-action-button') ||
-    target.classList.contains('follow-user')
+    target.classList.contains('follow-user') ||
+    target.classList.contains('follow-subforem')
   ) {
+    const verb = target.dataset.verb;
     const userStatus = document.body.getAttribute('data-user-status');
     if (userStatus === 'logged-out') {
       let trackingData = {};
@@ -218,18 +248,17 @@ function handleFollowButtonClick({ target }) {
       showLoginModal(trackingData);
       return;
     }
+    optimisticallyUpdateButtonUI(target, verb);
 
-    optimisticallyUpdateButtonUI(target);
+    const buttonInfo = JSON.parse(target.dataset.info);
+    removeCachedFollowButtonStatus(buttonInfo);
     browserStoreCache('remove');
-
-    const { verb } = target.dataset;
-
     if (verb === 'self') {
       window.location.href = '/settings';
       return;
     }
 
-    const { className, id } = JSON.parse(target.dataset.info);
+    const { className, id } = buttonInfo;
     const formData = new FormData();
     formData.append('followable_type', className);
     formData.append('followable_id', id);
@@ -263,16 +292,14 @@ function determineSecondarySource(target) {
 }
 
 /**
- * Adds an event listener to the inner page content, to handle any and all follow button clicks with a single handler
+ * Adds an event listener to the page to handle any and all follow button clicks with a single handler
  */
 function listenForFollowButtonClicks() {
-  document
-    .getElementById('page-content-inner')
-    .addEventListener('click', handleFollowButtonClick);
-
-  document.getElementById(
-    'page-content-inner',
-  ).dataset.followClicksInitialized = true;
+  if (document.body.dataset.followHandlerInitialized === 'true') {
+    return;
+  }
+  document.body.addEventListener('click', handleFollowButtonClick);
+  document.body.dataset.followHandlerInitialized = 'true';
 }
 
 /**
@@ -288,35 +315,51 @@ function updateInitialButtonUI(followStatus, button) {
 
   switch (followStatus) {
     case 'true':
-    case 'mutual':
+    case 'mutual': // Already following
       updateFollowingButton(button, style);
+      if (followStatus === 'mutual') {
+        button.dataset.wasFollowBack = 'true';
+      }
       break;
-    case 'follow-back':
+    case 'follow-back': // They follow you, you don't follow them yet
       addButtonFollowText(button, followStatus);
+      // Ensure the next click performs FOLLOW and remember follow-back context
+      button.dataset.verb = 'follow';
+      button.dataset.wasFollowBack = 'true';
       break;
-    case 'false':
+    case 'false': // Neither side follows. show Follow
       updateFollowButton(button, 'follow', buttonInfo);
       break;
     case 'self':
       updateUserOwnFollowButton(button);
       break;
     default:
-      addButtonFollowText(button, style);
+      addButtonFollowText(button, style); // Default to follow on click
+      button.dataset.verb = 'follow';
+  }
+}
+
+function updateInitialButtonUIFromCache(button, buttonInfo, cache) {
+  const cachedFollowStatus = getCachedFollowButtonStatus(buttonInfo, cache);
+
+  if (cachedFollowStatus) {
+    updateInitialButtonUI(cachedFollowStatus, button);
   }
 }
 
 /**
- * Fetches all user 'follow statuses' for the given userIds, and then updates the UI for all buttons related to each user
+ * Fetches all 'follow statuses' for the given IDs and type, and then updates the UI for all related buttons.
  *
- * @param {Object} idButtonHash A hash of user IDs and the array buttons which relate to them
+ * @param {Object} idButtonHash A hash of IDs and the array of buttons which relate to them
+ * @param {string} followableType The type of followable (e.g. 'User', 'Subforem')
  */
-function fetchUserFollowStatuses(idButtonHash) {
+function fetchBulkFollowStatuses(idButtonHash, followableType) {
   const url = new URL('/follows/bulk_show', document.location);
   const searchParams = new URLSearchParams();
   Object.keys(idButtonHash).forEach((id) => {
     searchParams.append('ids[]', id);
   });
-  searchParams.append('followable_type', 'User');
+  searchParams.append('followable_type', followableType);
   url.search = searchParams;
 
   fetch(url, {
@@ -330,6 +373,7 @@ function fetchUserFollowStatuses(idButtonHash) {
   })
     .then((response) => response.json())
     .then((idStatuses) => {
+      syncBulkCachedFollowButtonStatuses(followableType, idStatuses);
       Object.keys(idStatuses).forEach((id) => {
         idButtonHash[id].forEach((button) => {
           updateInitialButtonUI(idStatuses[id], button);
@@ -339,19 +383,21 @@ function fetchUserFollowStatuses(idButtonHash) {
 }
 
 /**
- * Sets up the initial state of all user follow buttons on the page,
- * by obtaining the 'follow status' of each user and updating the associated buttons' UI.
+ * Sets up the initial state of all bulk-eligible follow buttons on the page (e.g. users, subforems).
+ * It obtains the 'follow status' of each item and updates the associated buttons' UI.
  */
-function initializeAllUserFollowButtons() {
+function initializeBulkFollowButtons() {
   const buttons = document.querySelectorAll(
-    '.follow-action-button.follow-user:not([data-fetched])',
+    '.follow-action-button.follow-user:not([data-fetched]), .follow-action-button.follow-subforem:not([data-fetched])',
   );
 
   if (buttons.length === 0) {
     return;
   }
 
-  const userIds = {};
+  const followables = {};
+
+  const cache = readCachedFollowButtonStatuses();
 
   Array.from(buttons, (button) => {
     button.dataset.fetched = 'fetched';
@@ -364,17 +410,24 @@ function initializeAllUserFollowButtons() {
       addButtonFollowText(button, style);
     } else {
       addAriaLabelToButton({ button, followType: className, followName: name });
-      const { id: userId } = buttonInfo;
-      if (userIds[userId]) {
-        userIds[userId].push(button);
+      updateInitialButtonUIFromCache(button, buttonInfo, cache);
+      const { id } = buttonInfo;
+      if (!followables[className]) {
+        followables[className] = {};
+      }
+      const idHash = followables[className];
+      if (idHash[id]) {
+        idHash[id].push(button);
       } else {
-        userIds[userId] = [button];
+        idHash[id] = [button];
       }
     }
   });
 
-  if (Object.keys(userIds).length > 0) {
-    fetchUserFollowStatuses(userIds);
+  if (Object.keys(followables).length > 0) {
+    Object.keys(followables).forEach((followableType) => {
+      fetchBulkFollowStatuses(followables[followableType], followableType);
+    });
   }
 }
 
@@ -398,18 +451,32 @@ function fetchFollowButtonStatus(button, buttonInfo) {
   })
     .then((response) => response.text())
     .then((followStatus) => {
+      syncCachedFollowButtonStatus(buttonInfo, followStatus);
       updateInitialButtonUI(followStatus, button);
     });
 }
 
 /**
  * Makes sure the initial state of follow buttons is fetched and presented in the UI.
- * User follow buttons are initialized separately via bulk request
+ * Buttons eligible for bulk fetching are initialized separately.
  */
-function initializeNonUserFollowButtons() {
-  const nonUserFollowButtons = document.querySelectorAll(
-    '.follow-action-button:not(.follow-user):not([data-fetched])',
+function initializeNonBulkFollowButtons() {
+  const nonBulkFollowButtons = document.querySelectorAll(
+    '.follow-action-button:not(.follow-user):not(.follow-subforem):not([data-fetched])',
   );
+
+  if (nonBulkFollowButtons.length === 0) {
+    return;
+  }
+
+  if (document.body.getAttribute('data-user-status') === 'logged-out') {
+    nonBulkFollowButtons.forEach((button) => {
+      const { info } = button.dataset;
+      const { className, name } = JSON.parse(info);
+      addAriaLabelToButton({ button, followType: className, followName: name });
+    });
+    return;
+  }
 
   waitOnBaseData().then(() => {
     const userLoggedIn =
@@ -421,8 +488,9 @@ function initializeNonUserFollowButtons() {
       : [];
 
     const followedTagIds = new Set(followedTags);
+    const cache = readCachedFollowButtonStatuses();
 
-    nonUserFollowButtons.forEach((button) => {
+    nonBulkFollowButtons.forEach((button) => {
       const { info } = button.dataset;
       const buttonInfo = JSON.parse(info);
       const { className, name } = buttonInfo;
@@ -431,50 +499,57 @@ function initializeNonUserFollowButtons() {
         return; // No need to fetch the status if the user is logged out
       }
       if (className === 'Tag' && user) {
-        // We don't need to make a network request to 'fetch' the status of tag buttons
+        // We don't need a network request to 'fetch' the status of tag buttons
         button.dataset.fetched = true;
         const initialButtonFollowState = followedTagIds.has(buttonInfo.id)
           ? 'true'
           : 'false';
         updateInitialButtonUI(initialButtonFollowState, button);
       } else {
+        updateInitialButtonUIFromCache(button, buttonInfo, cache);
         fetchFollowButtonStatus(button, buttonInfo);
       }
     });
   });
 }
 
-initializeAllUserFollowButtons();
-initializeNonUserFollowButtons();
-listenForFollowButtonClicks();
+const setupFollowFunctionality = () => {
+  initializeBulkFollowButtons();
+  initializeNonBulkFollowButtons();
 
-// Some follow buttons are added to the DOM dynamically, e.g. search results,
-// So we listen for any new additions to be fetched
-const observer = new MutationObserver((mutationsList) => {
-  mutationsList.forEach((mutation) => {
-    if (mutation.type === 'childList') {
-      initializeAllUserFollowButtons();
-      initializeNonUserFollowButtons();
-    }
-  });
-});
+  if (observer) {
+    observer.disconnect();
+  }
 
-// Any element containing the given data-attribute will be monitored for new follow buttons
-document
-  .querySelectorAll('[data-follow-button-container]')
-  .forEach((followButtonContainer) => {
-    observer.observe(followButtonContainer, {
-      childList: true,
-      subtree: true,
+  observer = new MutationObserver((mutationsList) => {
+    mutationsList.forEach((mutation) => {
+      if (mutation.type === 'childList') {
+        initializeBulkFollowButtons();
+        initializeNonBulkFollowButtons();
+      }
     });
   });
 
+  document
+    .querySelectorAll('[data-follow-button-container]')
+    .forEach((followButtonContainer) => {
+      observer.observe(followButtonContainer, {
+        childList: true,
+        subtree: true,
+      });
+    });
+};
+
+listenForFollowButtonClicks();
+
+setupFollowFunctionality();
+
 getInstantClick().then((ic) => {
-  ic.on('change', () => {
-    observer.disconnect();
-  });
+  ic.on('change', setupFollowFunctionality);
 });
 
 window.addEventListener('beforeunload', () => {
-  observer.disconnect();
+  if (observer) {
+    observer.disconnect();
+  }
 });

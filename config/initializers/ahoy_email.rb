@@ -13,47 +13,65 @@ module AhoyEmail
   class Processor
     protected
 
-    # rubocop:disable Metrics/CyclomaticComplexity
-    def track_links # rubocop:disable Metrics/PerceivedComplexity
+    def track_links
       return unless html_part?
 
       part = message.html_part || message
 
       doc = Nokogiri::HTML::Document.parse(part.body.raw_source)
       doc.css("a[href]").each do |link|
-        uri = parse_uri(link["href"])
-        next unless trackable?(uri)
-
-        if options[:utm_params] && !skip_attribute?(link, "utm-params")
-          existing_params = uri.query_values(Array) || []
-          UTM_PARAMETERS.each do |key|
-            next if existing_params.any? { |k, _v| k == key } || !options[key.to_sym]
-            existing_params << [key, options[key.to_sym]]
-          end
-          uri.query_values = existing_params
-        end
-
-        if options[:click] && !skip_attribute?(link, "click")
-          signature = Utils.signature(token: token, campaign: campaign, url: link["href"])
-          tracking_params = {
-            "ahoy_click" => true,
-            "t" => token,
-            "s" => signature,
-            "u" => CGI.escape(link["href"]),
-            "c" => campaign
-          }.reject { |_k, v| v.nil? || v.to_s.empty? }
-
-          # Merge the existing and new tracking params
-          all_params = (uri.query_values(Array) || []) + tracking_params.to_a
-          uri.query_values = all_params
-
-          # Preserve the port if present, especially for localhost in development
-          port_part = uri.port ? ":#{uri.port}" : ""
-          link["href"] = "#{uri.scheme}://#{uri.host}#{port_part}#{uri.path}"
-          link["href"] += "?#{uri.query}" unless uri.query.nil? || uri.query.empty?
-        end
+        process_link(link)
       end
+
       part.body = doc.to_s.gsub("&amp;", "&")
+    end
+
+    private
+
+    # The internal-link rules live in Emails::AhoyLinkTracking so that this
+    # (which rewrites the rendered body, for SMTP) and
+    # Emails::AhoyLinkDecorator (which rewrites the Customer.io message_data
+    # payload) cannot drift apart. Both have to produce URLs that
+    # Ahoy::EmailClicksController will verify.
+    def process_link(link)
+      uri = parse_uri(link["href"])
+      return unless trackable?(uri)
+
+      add_utm_params(uri, link) if options[:utm_params] && !skip_attribute?(link, "utm-params")
+
+      return unless options[:click] && !skip_attribute?(link, "click")
+      return if Emails::AhoyLinkTracking.already_tracked?(uri, link["href"])
+
+      link["href"] =
+        if Emails::AhoyLinkTracking.internal?(uri)
+          Emails::AhoyLinkTracking.internal_url(
+            uri, link["href"], token: token, campaign: campaign
+          )
+        else
+          Emails::AhoyLinkTracking.external_url(
+            link["href"], token: token, campaign: campaign, url_options: link_url_options
+          )
+        end
+    end
+
+    def link_url_options
+      (mailer.default_url_options || {}).merge(options[:url_options] || {})
+    end
+
+    def add_utm_params(uri, link)
+      existing_params = uri.query_values(Array) || []
+      UTM_PARAMETERS.each do |key|
+        next if existing_params.any? { |k, _v| k == key } || !options[key.to_sym]
+
+        existing_params << [key, options[key.to_sym]]
+      end
+      uri.query_values = existing_params
+
+      # Written back for every link, not just external ones, so that
+      # process_link can re-read the href without losing the UTM params it just
+      # added. Internal links have their href rebuilt from the same uri
+      # immediately afterwards, so this is a no-op for them.
+      link["href"] = uri.to_s
     end
   end
 end

@@ -16,6 +16,8 @@ RSpec.describe Follows::UpdatePointsWorker, type: :worker do
     let(:page_view) { create(:page_view, user: user, article: article, time_tracked_in_seconds: 100) }
 
     before do
+      Rails.cache.clear
+      allow(worker).to receive(:cached_app_wide_top_tag_names).and_return([tag.name, second_tag.name, third_tag.name])
       page_view
 
       user.follow(second_tag)
@@ -61,6 +63,21 @@ RSpec.describe Follows::UpdatePointsWorker, type: :worker do
       expect(follow.implicit_points).to be > first_implicit_score
     end
 
+    it "loads taggings for the scored articles in a single query" do
+      create(:reaction, reactable: second_article, user: user)
+      create(:page_view, user: user, article: create(:article, tags: [second_tag.name]), time_tracked_in_seconds: 100)
+
+      taggings_queries = []
+      callback = lambda do |*, payload|
+        taggings_queries << payload[:sql] if payload[:sql].include?('FROM "taggings"')
+      end
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+        worker.calculate_implicit_points(tag, user)
+      end
+
+      expect(taggings_queries.size).to eq(1)
+    end
+
     it "bumps down tag follow points not included in this calc" do
       follow = Follow.first
       worker.perform(reaction.reactable_id, reaction.user_id)
@@ -69,14 +86,16 @@ RSpec.describe Follows::UpdatePointsWorker, type: :worker do
     end
 
     it "applies inverse bonus to slightly penalize more popular tags" do
+      allow(worker).to receive(:cached_app_wide_top_tag_names).and_call_original
       follow = Follow.last
       tag.update_column(:hotness_score, 1000)
       second_tag.update_column(:hotness_score, 100)
+      Rails.cache.clear
       worker.perform(reaction.reactable_id, reaction.user_id)
       follow.reload
       original_points = follow.points
       tag.update_column(:hotness_score, 50)
-      tag.reload
+      Rails.cache.clear
       worker.perform(reaction.reactable_id, reaction.user_id)
 
       expect(follow.reload.points).to be > original_points # should be higher because tag is now less popular

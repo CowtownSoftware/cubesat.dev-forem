@@ -1,23 +1,29 @@
 import { h, render } from 'preact';
-import ahoy from 'ahoy.js';
+import { ahoy } from '@utilities/ahoy/client';
 import { TagsFollowed } from '../leftSidebar/TagsFollowed';
 import {
   observeBillboards,
   initializeBillboardVisibility,
+  executeBBScripts,
 } from '../packs/billboardAfterRenderActions';
 import { observeFeedElements } from '../packs/feedEvents';
 import { setupBillboardInteractivity } from '@utilities/billboardInteractivity';
-import { trackCreateAccountClicks } from '@utilities/ahoy/trackEvents';
+import { cleanupBillboardShadowHostsIn } from '../utilities/billboardShadowDom';
 
 /* global userData */
-// This logic is similar to that in initScrolling.js.erb
 const frontPageFeedPathNames = new Map([
   ['/', ''],
+  ['/discover', ''],
   ['/top/week', 'week'],
   ['/top/month', 'month'],
   ['/top/year', 'year'],
   ['/top/infinity', 'infinity'],
   ['/latest', 'latest'],
+  ['/latest_less_filtered', 'latest_less_filtered'],
+  ['/following', ''],
+  ['/following/latest', 'latest'],
+  ['/following/latest_less_filtered', 'latest_less_filtered'],
+  ['/curated', ''],
 ]);
 
 /**
@@ -27,10 +33,24 @@ const frontPageFeedPathNames = new Map([
  * @param {object} user The currently logged on user, null if not logged on.
  */
 
-function renderTagsFollowed(user = userData()) {
+function renderTagsFollowed(user = null) {
   const tagsFollowedContainer = document.getElementById(
     'sidebar-nav-followed-tags',
   );
+  
+  // Try to get user data if not provided
+  if (user === null) {
+    try {
+      const { user: userDataString = null } = document.body.dataset;
+      if (userDataString) {
+        user = JSON.parse(userDataString);
+      }
+    } catch (error) {
+      console.error('Error parsing user data:', error);
+      return false;
+    }
+  }
+  
   if (user === null || !tagsFollowedContainer) {
     // Return and do not render if the user is not logged in
     // or if this is not the home page.
@@ -75,65 +95,88 @@ function renderSidebar() {
   if (
     sidebarContainer &&
     screen.width >= 640 &&
-    (pathname === '/' || pathname === '/latest' || pathname.includes('/top/'))
+    (pathname === '/' || pathname === '/latest' || pathname.includes('/top/') || pathname.includes('/discover') || pathname.includes('/following') || pathname.includes('/curated'))
   ) {
     window
       .fetch('/sidebars/home')
       .then((res) => res.text())
       .then((response) => {
+        cleanupBillboardShadowHostsIn(sidebarContainer);
         sidebarContainer.innerHTML = response;
+        initializeBillboardVisibility();
+        observeBillboards();
         setupBillboardInteractivity();
+        executeBBScripts(sidebarContainer);
       });
   }
 }
 
-const feedTimeFrame = frontPageFeedPathNames.get(window.location.pathname);
+export function afterHomeFeedRender() {
+  const feedEl =
+    document.getElementById('rendered-article-feed') ||
+    document.getElementById('homepage-feed');
+  initializeBillboardVisibility();
+  observeBillboards();
+  setupBillboardInteractivity();
+  if (feedEl) {
+    executeBBScripts(feedEl);
+  }
+  observeFeedElements();
+}
 
-if (document.getElementById('sidebar-nav-followed-tags')) {
+const feedTimeFrame = frontPageFeedPathNames.get(window.location.pathname);
+const homeFeedEl = document.getElementById('homepage-feed');
+
+if (document.getElementById('sidebar-nav-followed-tags') && !window._homePageFeedListenersRegistered) {
   const waitingForDataLoad = setInterval(() => {
     const { user = null, userStatus } = document.body.dataset;
     if (userStatus === 'logged-out') {
+      clearInterval(waitingForDataLoad);
       return;
     }
 
-    if (userStatus === 'logged-in' && user !== null) {
+    const currentHomeFeedEl =
+      document.getElementById('homepage-feed') || homeFeedEl;
+
+    if (userStatus === 'logged-in' && user !== null && currentHomeFeedEl) {
       clearInterval(waitingForDataLoad);
       if (document.getElementById('rendered-article-feed')) {
         return;
       }
       import('./homePageFeed').then(({ renderFeed }) => {
-        const callback = () => {
-          initializeBillboardVisibility();
-          observeBillboards();
-          setupBillboardInteractivity();
-          observeFeedElements();
-        };
+        renderFeed(feedTimeFrame, afterHomeFeedRender);
 
-        renderFeed(feedTimeFrame, callback);
+        if (!window._homePageFeedListenersRegistered) {
+          InstantClick.on('change', () => {
+            const { userStatus: currentUserStatus } = document.body.dataset;
 
-        InstantClick.on('change', () => {
-          const { userStatus: currentUserStatus } = document.body.dataset;
+            if (currentUserStatus === 'logged-out') {
+              return;
+            }
 
-          if (currentUserStatus === 'logged-out') {
-            return;
-          }
+            const url = new URL(window.location.href);
+            const changedFeedTimeFrame = frontPageFeedPathNames.get(url.pathname);
 
-          const url = new URL(window.location);
-          const changedFeedTimeFrame = frontPageFeedPathNames.get(url.pathname);
+            if (!frontPageFeedPathNames.has(url.pathname)) {
+              return;
+            }
 
-          if (!frontPageFeedPathNames.has(url.pathname)) {
-            return;
-          }
+            renderFeed(changedFeedTimeFrame, afterHomeFeedRender);
+          });
 
-          const callback = () => {
-            initializeBillboardVisibility();
-            observeBillboards();
-            setupBillboardInteractivity();
-            observeFeedElements();
-          };
+          window.addEventListener('forem:feed:refresh', () => {
+            const url = new URL(window.location.href);
+            const changedFeedTimeFrame = frontPageFeedPathNames.get(url.pathname);
 
-          renderFeed(changedFeedTimeFrame, callback);
-        });
+            if (!frontPageFeedPathNames.has(url.pathname)) {
+              return;
+            }
+
+            renderFeed(changedFeedTimeFrame, afterHomeFeedRender);
+          });
+
+          window._homePageFeedListenersRegistered = true;
+        }
       });
 
       renderTagsFollowed();
@@ -142,15 +185,16 @@ if (document.getElementById('sidebar-nav-followed-tags')) {
   }, 2);
 }
 
-InstantClick.on('change', () => {
-  if (document.body.dataset.userStatus !== 'logged-in') {
-    // Nothing to do, the user is not logged on.
-    return false;
-  }
+if (!window._homePageSidebarListenersRegistered) {
+  InstantClick.on('change', () => {
+    if (document.body.dataset.userStatus !== 'logged-in') {
+      // Nothing to do, the user is not logged on.
+      return false;
+    }
 
-  renderTagsFollowed();
-  renderSidebar();
-});
+    renderTagsFollowed();
+    renderSidebar();
+  });
+  window._homePageSidebarListenersRegistered = true;
+}
 InstantClick.init();
-
-trackCreateAccountClicks('sidebar-wrapper-left');

@@ -2,7 +2,8 @@ require "rails_helper"
 
 RSpec.describe Notifications::Reactions::Send, type: :service do
   let(:user) { create(:user) }
-  let(:article) { create(:article, user: user) }
+  let(:subforem) { create(:subforem) }
+  let(:article) { create(:article, user: user, subforem: subforem) }
   let(:user2) { create(:user) }
   let(:article_reaction) { create(:reaction, reactable: article, user: user2) }
   let(:user3) { create(:user) }
@@ -30,6 +31,7 @@ RSpec.describe Notifications::Reactions::Send, type: :service do
     it "creates a correct notification" do
       result = described_class.call(reaction_data(article_reaction), user)
       notification = Notification.find(result.notification_id)
+      expect(notification.subforem_id).to eq(subforem.id)
       expect(notification.user_id).to eq(user.id)
       expect(notification.notifiable).to eq(article)
     end
@@ -112,7 +114,7 @@ RSpec.describe Notifications::Reactions::Send, type: :service do
 
   context "when a reaction is destroyed" do
     let(:destroyed_reaction) { article_reaction.destroy }
-    let(:notification) { create(:notification, user: user, notifiable: article, action: "Reaction") }
+    let(:notification) { create(:notification, user: user, notifiable: article, action: "Reaction", subforem_id: subforem.id) }
 
     it "doesn't change notifications count" do
       expect do
@@ -202,6 +204,62 @@ RSpec.describe Notifications::Reactions::Send, type: :service do
       expect(notification.organization_id).to eq(organization.id)
       expect(notification.user_id).to be_nil
       expect(notification.notifiable).to eq(article)
+    end
+  end
+
+  context "when an existing notification was already read" do
+    around do |example|
+      Time.use_zone("UTC") { example.run }
+    end
+
+    let!(:existing_notification) do
+      described_class.call(reaction_data(article_reaction), user)
+      Notification.find_by!(user: user, notifiable: article, action: "Reaction").tap do |n|
+        n.update_column(:read, true)
+      end
+    end
+
+    it "keeps read=true via native SQL when siblings count does not grow" do
+      allow(Notifications).to receive(:reaction_upsert_sql).and_call_original
+      described_class.call(reaction_data(article_reaction), user)
+
+      expect(Notifications).to have_received(:reaction_upsert_sql)
+      expect(existing_notification.reload.read).to be(true)
+    end
+
+    it "resets read=false via native SQL when a new sibling reaction is added" do
+      allow(Notifications).to receive(:reaction_upsert_sql).and_call_original
+      create(:reaction, reactable: article, user: user3)
+      described_class.call(reaction_data(article_reaction), user)
+
+      expect(Notifications).to have_received(:reaction_upsert_sql)
+      expect(existing_notification.reload.read).to be(false)
+    end
+
+    it "persists identical json_data via native SQL and legacy Ruby for article and comment reactions",
+       :aggregate_failures do
+      create(:reaction, reactable: article, user: user3, category: "unicorn")
+      described_class.call(reaction_data(article_reaction), user)
+      native_article_json = Notification.find_by!(user: user, notifiable: article, action: "Reaction").json_data
+
+      Notification.delete_all
+      allow(Notifications).to receive(:native_bulk_upsert_supported?).and_return(false)
+      described_class.call(reaction_data(article_reaction), user)
+      legacy_article_json = Notification.find_by!(user: user, notifiable: article, action: "Reaction").json_data
+      expect(native_article_json).to eq(legacy_article_json)
+
+      Notification.delete_all
+      comment = create(:comment, commentable: article, user: user)
+      comment_reaction = create(:reaction, reactable: comment, user: user2)
+      allow(Notifications).to receive(:native_bulk_upsert_supported?).and_call_original
+      described_class.call(reaction_data(comment_reaction), user)
+      native_comment_json = Notification.find_by!(user: user, notifiable: comment, action: "Reaction").json_data
+
+      Notification.delete_all
+      allow(Notifications).to receive(:native_bulk_upsert_supported?).and_return(false)
+      described_class.call(reaction_data(comment_reaction), user)
+      legacy_comment_json = Notification.find_by!(user: user, notifiable: comment, action: "Reaction").json_data
+      expect(native_comment_json).to eq(legacy_comment_json)
     end
   end
 end

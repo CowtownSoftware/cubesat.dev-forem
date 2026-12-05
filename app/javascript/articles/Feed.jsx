@@ -1,14 +1,17 @@
 import { h } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import PropTypes from 'prop-types';
 import { useListNavigation } from '../shared/components/useListNavigation';
 import { useKeyboardShortcuts } from '../shared/components/useKeyboardShortcuts';
 import { insertInArrayIf } from '../../javascript/utilities/insertInArrayIf';
+import { FeedConfigVisitTracker } from './feedConfigVisits';
+import { initializeDropdown } from '@utilities/dropdownUtils';
 
 /* global userData sendHapticMessage showLoginModal buttonFormData renderNewSidebarCount */
 
-export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
-  const { reading_list_ids = [] } = userData(); // eslint-disable-line camelcase
+export const Feed = ({ timeFrame, feedLocation = '', renderFeed, afterRender }) => {
+  const user = userData();
+  const { reading_list_ids = [] } = user || {}; // eslint-disable-line camelcase
   const [bookmarkedFeedItems, setBookmarkedFeedItems] = useState(
     new Set(reading_list_ids),
   );
@@ -16,19 +19,27 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
   const [imageItem, setimageItem] = useState(null);
   const [feedItems, setFeedItems] = useState([]);
   const [onError, setOnError] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [visit, setVisit] = useState(null);
+  const feedRoot = useRef(null);
 
   useEffect(() => {
-    // /**
-    //  * Retrieves data for the feed. The data will include articles and billboards.
-    //  *
-    //  * @param {number} [page=1] Page of feed data to retrieve
-    //  * @param {string} The time frame of feed data to retrieve
-    //  *
-    //  * @returns {Promise} A promise containing the JSON response for the feed data.
-    //  */
+    let cancelled = false;
+    const requestPath = window.location.pathname;
     async function fetchFeedItems(timeFrame = '', page = 1) {
+      let feedTypeOf = localStorage?.getItem('current_feed');
+      if (window.location.pathname === '/curated') {
+        feedTypeOf = 'curated';
+      } else if (window.location.pathname === '/following' || window.location.pathname === '/following/latest') {
+        feedTypeOf = 'following';
+      } else if (window.location.pathname === '/discover') {
+        feedTypeOf = 'discover';
+      } else if (feedTypeOf !== 'discover' && feedTypeOf !== 'following' && feedTypeOf !== 'curated') {
+        feedTypeOf = 'discover';
+      }
+      const billboardUrlComponent = document.body.dataset.dynamicUrlComponent || 'bb';
       const promises = [
-        fetch(`/stories/feed/${timeFrame}?page=${page}`, {
+        fetch(`/stories/feed/${timeFrame}?page=${page}&type_of=${feedTypeOf}`, {
           method: 'GET',
           headers: {
             Accept: 'application/json',
@@ -37,12 +48,15 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
           },
           credentials: 'same-origin',
         }),
-        fetch(`/billboards/feed_first`),
-        fetch(`/billboards/feed_second`),
-        fetch(`/billboards/feed_third`),
+        fetch(`/${billboardUrlComponent}/feed_first`),
+        fetch(`/${billboardUrlComponent}/feed_second`),
+        fetch(`/${billboardUrlComponent}/feed_third`),
       ];
 
       const results = await Promise.allSettled(promises);
+      if (results[0].status !== 'fulfilled' || !results[0].value.ok) {
+        throw new Error('Home feed request failed');
+      }
       const feedItems = [];
       for (const result of results) {
         if (result.status === 'fulfilled') {
@@ -59,28 +73,19 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
           Honeybadger.notify(
             `failed to fetch some items on the home feed: ${result.reason}`,
           );
-          // we push an undefined item because we want to maintain the placement of the deconstructed array.
-          // it gets removed before display when we further organize.
           feedItems.push(undefined);
         }
       }
-      return feedItems;
+      const feedResult = results[0];
+      const token = feedResult.status === 'fulfilled' && feedResult.value.ok && timeFrame === '' && feedTypeOf === 'discover'
+        ? feedResult.value.headers.get('X-Feed-Visit-Token')
+        : null;
+      return { feedItems, token };
     }
 
-    // /**
-    //  * Sets the Pinned Item into state.
-    //  *
-    //  * @param {Object} The pinnedPost
-    //  * @param {Object} The imagePost
-    //  *
-    //  * @returns {boolean} If we set the pinned post we return true else we return false
-    //  */
     function setPinnedPostItem(pinnedPost, imagePost) {
-      // We only show the pinned post on the "Relevant" feed (when there is no 'timeFrame' selected)
       if (!pinnedPost || timeFrame !== '') return false;
 
-      // If the pinned and the image post aren't the same, (either because imagePost is missing or
-      // because they represent two different posts), we set the pinnedPost
       if (pinnedPost.id !== imagePost?.id) {
         setPinnedItem(pinnedPost);
         return true;
@@ -91,99 +96,102 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
 
     const organizeFeedItems = async () => {
       try {
-        if (onError) setOnError(false);
+        setOnError(false);
+        setIsLoading(true);
+        setVisit(null);
 
-        fetchFeedItems(timeFrame).then(
-          ([
-            feedPosts,
-            feedFirstBillboard,
-            feedSecondBillboard,
-            feedThirdBillboard,
-          ]) => {
-            const imagePost = getImagePost(feedPosts);
-            const pinnedPost = getPinnedPost(feedPosts);
-            const podcastPost = getPodcastEpisodes();
+        const { feedItems: results, token } = await fetchFeedItems(timeFrame);
+        if (cancelled) return;
+        const [feedPosts = [], feedFirstBillboard, feedSecondBillboard, feedThirdBillboard] = results;
 
-            const hasSetPinnedPost = setPinnedPostItem(pinnedPost, imagePost);
-            const hasSetImagePostItem = setImagePostItem(imagePost);
+        // Set feed config if available
+        const indexContainer = document.getElementById('index-container');
+        if (indexContainer && feedPosts.length > 0) {
+          const firstPost = feedPosts[0];
+          if (firstPost.feed_config) {
+            indexContainer.dataset.feedConfigId = firstPost.feed_config;
+          } else {
+            delete indexContainer.dataset.feedConfigId;
+          }
+        }
 
-            const updatedFeedPosts = updateFeedPosts(
-              feedPosts,
-              imagePost,
-              pinnedPost,
-            );
+        const imagePost = getImagePost(feedPosts);
+        const pinnedPost = getPinnedPost(feedPosts);
+        const podcastPost = getPodcastEpisodes();
 
-            // We implement the following organization for the feed:
-            // 1. Place the pinned post first (if the timeframe is relevant)
-            // 2. Place the image post next
-            // 3. If you follow podcasts, place the podcast episodes that are
-            // published today (this is an array)
-            // 4. Place the rest of the stories for the feed
-            // 5. Insert the billboards in that array accordingly
-            // - feed_first: Before all home page posts
-            // - feed_second: Between 2nd and 3rd posts in the feed
-            // - feed_third: Between 7th and 8th posts in the feed
+        const hasSetPinnedPost = setPinnedPostItem(pinnedPost, imagePost);
+        const hasSetImagePostItem = setImagePostItem(imagePost);
 
-            const organizedFeedItems = [
-              ...insertInArrayIf(hasSetPinnedPost, pinnedPost),
-              ...insertInArrayIf(hasSetImagePostItem, imagePost),
-              ...insertInArrayIf(podcastPost.length > 0, podcastPost),
-              ...updatedFeedPosts,
-            ];
-
-            const organizedFeedItemsWithBillboards = insertBillboardsInFeed(
-              organizedFeedItems,
-              feedFirstBillboard,
-              feedSecondBillboard,
-              feedThirdBillboard,
-            );
-
-            setFeedItems(organizedFeedItemsWithBillboards);
-          },
+        const updatedFeedPosts = updateFeedPosts(
+          feedPosts,
+          imagePost,
+          pinnedPost,
         );
+
+        const organizedFeedItems = [
+          ...insertInArrayIf(hasSetPinnedPost, pinnedPost),
+          ...insertInArrayIf(hasSetImagePostItem, imagePost),
+          ...insertInArrayIf(podcastPost.length > 0, podcastPost),
+          ...updatedFeedPosts,
+        ];
+
+        const organizedFeedItemsWithBillboards = insertBillboardsInFeed(
+          organizedFeedItems,
+          feedFirstBillboard,
+          feedSecondBillboard,
+          feedThirdBillboard,
+        );
+
+        // Only set feed items if we have actual content (not just billboards)
+        // This allows the parent component to handle empty states properly
+        const hasActualContent = organizedFeedItemsWithBillboards.some(item =>
+          typeof item === 'object' && item.id && item.id !== 'dummy-story'
+        );
+
+        if (hasActualContent || organizedFeedItemsWithBillboards.length === 0) {
+          setFeedItems(organizedFeedItemsWithBillboards);
+        } else {
+          // If we only have billboards, still set them but mark as empty content
+          setFeedItems([]);
+        }
+        setVisit(hasActualContent && token ? { token, timeFrame, feedLocation, path: requestPath } : null);
+        setIsLoading(false);
       } catch {
-        if (!onError) setOnError(true);
+        if (cancelled) return;
+        setOnError(true);
+        setIsLoading(false);
       }
     };
     organizeFeedItems();
-  }, [timeFrame, onError]);
+    return () => { cancelled = true; };
+  }, [timeFrame, feedLocation]);
 
   useEffect(() => {
-    if (feedItems.length > 0) {
+    if (isLoading || !visit || onError || timeFrame !== '' ||
+        visit.timeFrame !== timeFrame || visit.feedLocation !== feedLocation) return undefined;
+
+    const root = feedRoot.current;
+    const tracker = new FeedConfigVisitTracker(visit.token, () =>
+      root?.isConnected && window.location.pathname === visit.path,
+    );
+    tracker.start();
+    return () => tracker.stop();
+  }, [visit, isLoading, onError, timeFrame, feedLocation]);
+
+  useEffect(() => {
+    if (!isLoading && feedItems.length > 0 && typeof afterRender === 'function') {
       afterRender();
     }
-  }, [afterRender, feedItems.length]);
+  }, [afterRender, feedItems, isLoading]);
 
-  // /**
-  //  * Retrieves the imagePost which will later appear at the top of the feed,
-  //  * with a larger main_image than any of the stories or feed elements.
-  //  *
-  //  * @param {Array} The original feed posts that are retrieved from the endpoint.
-  //  *
-  //  * @returns {Object} The first post with a main_image
-  //  */
   function getImagePost(feedPosts) {
     return feedPosts.find((post) => post.main_image !== null);
   }
 
-  // /**
-  //  * Retrieves the pinnedPost which will later appear at the top the feed with a pin.
-  //  *
-  //  * @param {Array} The original feed posts that are retrieved from the endpoint.
-  //  *
-  //  * @returns {Object} The first post that has pinned set to true
-  //  */
   function getPinnedPost(feedPosts) {
     return feedPosts.find((post) => post.pinned === true);
   }
 
-  // /**
-  //  * Sets the Image Item into state.
-  //  *
-  //  * @param {Object} The imagePost
-  //  *
-  //  * @returns {boolean} If we set the pinned post we return true
-  //  */
   function setImagePostItem(imagePost) {
     if (imagePost) {
       setimageItem(imagePost);
@@ -191,17 +199,6 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
     }
   }
 
-  // /**
-  //  * Updates the feedPosts to remove the relevant items like the pinned
-  //  * post and the image post that will be added to the top of final organized feed
-  //  * items separately. We do not want duplication.
-  //  *
-  //  * @param {Array} The original feed posts that are retrieved from the endpoint.
-  //  * @param {Object} The imagePost
-  //  * @param {Object} The pinnedPost
-  //  *
-  //  * @returns {Array} We return the new array that no longer contains the pinned post or the image post.
-  //  */
   function updateFeedPosts(feedPosts, imagePost, pinnedPost) {
     let filteredFeedPost = feedPosts;
     if (pinnedPost) {
@@ -216,16 +213,6 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
     return filteredFeedPost;
   }
 
-  // /**
-  //  * Inserts the billboards (if they exist) into the feed.
-  //  *
-  //  * @param {organizedFeedItems} The partially organized feed items.
-  //  * @param {String} feedFirstBillboard is the feed_first billboard retrieved from an endpoint.
-  //  * @param {String} feedSecondBillboard is the feed_second billboard retrieved from an endpoint.
-  //  * @param {String} feedThirdBillboard is the feed_third billboard retrieved from an endpoint.
-  //  *
-  //  * @returns {Array} We return the array containing the billboards slotted into the correct positions.
-  //  */
   function insertBillboardsInFeed(
     organizedFeedItems,
     feedFirstBillboard,
@@ -285,15 +272,9 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
     }
   }
 
-  // /**
-  //  * Retrieves the podcasts for the feed from the user data and the `followed-podcasts`
-  //  * div item.
-  //  *
-  //  * @returns {Object} An Object containing today's podcast episodes for the podcasts found in followed_podcast_ids.
-  //  */
   function getPodcastEpisodes() {
     const el = document.getElementById('followed-podcasts');
-    const user = userData(); // Global
+    const user = userData();
     const episodes = [];
     if (
       user &&
@@ -310,14 +291,7 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
     return episodes;
   }
 
-  /**
-   * Dispatches a click event to bookmark/unbookmark an article and sets the ID's of the
-   * updated bookmark feed items.
-   *
-   * @param {Event} event
-   */
   async function bookmarkClick(event) {
-    // The assumption is that the user is logged on at this point.
     const { userStatus } = document.body;
     event.preventDefault();
     sendHapticMessage('medium');
@@ -378,7 +352,7 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
   });
 
   return (
-    <div id="rendered-article-feed">
+    <div id="rendered-article-feed" ref={feedRoot}>
       {onError ? (
         <div class="crayons-notice crayons-notice--danger">
           There was a problem fetching your feed.
@@ -390,11 +364,54 @@ export const Feed = ({ timeFrame, renderFeed, afterRender }) => {
           feedItems,
           bookmarkedFeedItems,
           bookmarkClick,
+          isLoading,
         })
       )}
     </div>
   );
 };
+
+function initializeMainStatusForm() {
+  initializeDropdown({
+    triggerElementId: 'feed-dropdown-trigger',
+    dropdownContentId: 'feed-dropdown-menu',
+  });
+
+  let lastClickedElement = null;
+  document.addEventListener("mousedown", (event) => {
+    lastClickedElement = event.target;
+  });
+  const mainForm = document.getElementById('main-status-form');
+  if (!mainForm) {
+    return;
+  }
+
+  const waitingForCSRF = setInterval(() => {
+    if (window.csrfToken !== undefined) {
+      mainForm.querySelector('input[name="authenticity_token"]').value = window.csrfToken;
+      clearInterval(waitingForCSRF);
+    }
+  }, 25);
+
+  document.getElementById('article_title').onfocus = function (e) {
+    const textarea = e.target;
+    textarea.classList.add('element-focused')
+    document.getElementById('main-status-form-controls').classList.add('flex');
+    document.getElementById('main-status-form-controls').classList.remove('hidden');
+    textarea.style.height = `${textarea.scrollHeight + 3}px`; // Set height to content height
+  }
+  document.getElementById('article_title').onblur = function (e) {
+    if (mainForm.contains(lastClickedElement)) {
+      e.preventDefault();
+      e.target.focus();
+    }
+    else if (document.getElementById("index-container")) {
+      e.target.classList.remove('element-focused')
+      document.getElementById('main-status-form-controls').classList.remove('flex');
+      document.getElementById('main-status-form-controls').classList.add('hidden');
+    }
+  }
+}
 
 Feed.defaultProps = {
   timeFrame: '',
@@ -406,3 +423,11 @@ Feed.propTypes = {
 };
 
 Feed.displayName = 'Feed';
+
+if (window && window.InstantClick) {
+  window.InstantClick.on('change', () => {
+    initializeMainStatusForm();
+  });
+}
+
+initializeMainStatusForm();

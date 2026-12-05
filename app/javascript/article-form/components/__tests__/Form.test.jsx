@@ -6,7 +6,12 @@ import { userEvent } from '@testing-library/user-event';
 import { axe } from 'jest-axe';
 import { Form } from '../Form';
 
+import '@testing-library/jest-dom';
+
 fetch.enableMocks();
+
+// Keep original scrollTo to restore after the suite
+const originalScrollTo = window.scrollTo;
 
 // Mock Algolia
 jest.mock('algoliasearch/lite', () => {
@@ -45,6 +50,14 @@ describe('<Form />', () => {
         removeListener: jest.fn(),
       };
     });
+
+    // In jsdom, window.scrollTo is not implemented; mock to avoid throws.
+    window.scrollTo = jest.fn();
+  });
+
+  afterAll(() => {
+    // Restore original scrollTo after all tests in this file
+    window.scrollTo = originalScrollTo;
   });
 
   describe('v1', () => {
@@ -103,6 +116,112 @@ describe('<Form />', () => {
       expect(queryByAltText(/post cover/i)).not.toBeInTheDocument();
       expect(queryByTestId('article-form__title')).not.toBeInTheDocument();
       expect(queryByLabelText('Post Tags')).not.toBeInTheDocument();
+    });
+
+    it('renders the markdown toolbar and overflow menu in the v1 form', async () => {
+      const { getByRole, queryByRole } = render(
+        <Form
+          titleDefaultValue="Test Title v1"
+          titleOnChange={null}
+          tagsDefaultValue="javascript, career"
+          tagsOnInput={null}
+          bodyDefaultValue=""
+          bodyOnChange={null}
+          bodyHasFocus={false}
+          version="v1"
+          mainImage={mainImage}
+          onMainImageUrlChange={null}
+          errors={null}
+          switchHelpContext={null}
+        />,
+      );
+
+      const textArea = getByRole('textbox', { name: /Post Content/ });
+      getByRole('button', { name: 'Bold' }).click();
+      expect(textArea.value).toEqual('****');
+
+      const overflowMenuButton = getByRole('button', { name: 'More options' });
+      overflowMenuButton.click();
+      await waitFor(() =>
+        expect(overflowMenuButton).toHaveAttribute('aria-expanded', 'true'),
+      );
+      expect(getByRole('menuitem', { name: 'Underline' })).toBeInTheDocument();
+      expect(queryByRole('menuitem', { name: 'Help' })).not.toBeInTheDocument();
+      expect(queryByRole('button', { name: 'Help' })).not.toBeInTheDocument();
+    });
+
+    it('renders the Help button in the primary toolbar on small screens and dispatches toggle-editor-guide', () => {
+      global.window.matchMedia = jest.fn((query) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+      }));
+
+      const dispatchSpy = jest.spyOn(document, 'dispatchEvent');
+      const { getByRole } = render(
+        <Form
+          titleDefaultValue="Test Title v1"
+          titleOnChange={null}
+          tagsDefaultValue="javascript, career"
+          tagsOnInput={null}
+          bodyDefaultValue=""
+          bodyOnChange={null}
+          bodyHasFocus={false}
+          version="v1"
+          mainImage={mainImage}
+          onMainImageUrlChange={null}
+          errors={null}
+          switchHelpContext={null}
+        />,
+      );
+
+      const helpButton = getByRole('button', { name: 'Help' });
+      expect(helpButton).toBeInTheDocument();
+      helpButton.click();
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'toggle-editor-guide' }),
+      );
+      dispatchSpy.mockRestore();
+    });
+
+    it('moves Upload Agent Session and Help into the overflow menu on extra-small screens (< 480px)', async () => {
+      global.window.matchMedia = jest.fn((query) => ({
+        matches:
+          query === '(max-width: 479px)' || query === '(max-width: 767px)',
+        media: query,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+      }));
+
+      const { getByRole, queryByRole } = render(
+        <Form
+          titleDefaultValue="Test Title v1"
+          titleOnChange={null}
+          tagsDefaultValue="javascript, career"
+          tagsOnInput={null}
+          bodyDefaultValue=""
+          bodyOnChange={null}
+          bodyHasFocus={false}
+          version="v1"
+          mainImage={mainImage}
+          onMainImageUrlChange={null}
+          errors={null}
+          switchHelpContext={null}
+        />,
+      );
+
+      expect(queryByRole('link', { name: 'Upload Agent Session' })).not.toBeInTheDocument();
+      expect(queryByRole('button', { name: 'Help' })).not.toBeInTheDocument();
+
+      const overflowMenuButton = getByRole('button', { name: 'More options' });
+      overflowMenuButton.click();
+      await waitFor(() =>
+        expect(overflowMenuButton).toHaveAttribute('aria-expanded', 'true'),
+      );
+
+      expect(getByRole('menuitem', { name: 'Upload Agent Session' })).toBeInTheDocument();
+      expect(getByRole('menuitem', { name: 'Help' })).toBeInTheDocument();
     });
   });
 
@@ -172,7 +291,7 @@ describe('<Form />', () => {
       expect(getByRole('img', { name: /post cover/i })).toBeInTheDocument();
       expect(getByRole('textbox', { name: /post title/i })).toBeInTheDocument();
       expect(
-        getByRole('textbox', { name: 'Add up to 4 tags' }),
+        getByRole('combobox', { hidden: true }), // Autosuggest creates a combobox element for tags
       ).toBeInTheDocument();
       expect(getByTestId('article-form__body')).toBeInTheDocument();
 
@@ -298,12 +417,73 @@ describe('<Form />', () => {
       await waitFor(() =>
         expect(overflowMenuButton).toHaveAttribute('aria-expanded', 'false'),
       );
+    });
+  });
 
-      getByRole('button', { name: 'More options' }).click();
-      await waitFor(() =>
-        expect(overflowMenuButton).toHaveAttribute('aria-expanded', 'true'),
-      );
-      expect(getByRole('menuitem', { name: 'Help' })).toBeInTheDocument();
+  // Tests for auto-scrolling on errors
+  describe('auto-scroll on errors', () => {
+    const baseProps = {
+      titleDefaultValue: 'Test',
+      titleOnChange: null,
+      tagsDefaultValue: 'javascript, career',
+      tagsOnInput: null,
+      bodyDefaultValue: '',
+      bodyOnChange: null,
+      bodyHasFocus: false,
+      version: 'v1',
+      mainImage: 'https://example.com/image.png',
+      onMainImageUrlChange: null,
+      switchHelpContext: null,
+    };
+
+    const renderForm = (override = {}) =>
+      render(<Form {...baseProps} {...override} />);
+
+    afterEach(() => {
+      // Ensure clean slate for scrollTo between tests
+      jest.clearAllMocks();
+    });
+
+    it('does NOT scroll when rendered without errors', async () => {
+      renderForm({ errors: null });
+      // Guard against async effect timing
+      await waitFor(() => {
+        expect(window.scrollTo).not.toHaveBeenCalled();
+      });
+    });
+
+    it('scrolls when rendered with errors (initial render)', async () => {
+      renderForm({ errors: { title: ["can't be blank"] } });
+      await waitFor(() => {
+        expect(window.scrollTo).toHaveBeenCalled();
+      });
+    });
+
+    it('scrolls when errors change from falsy -> truthy (update)', async () => {
+      const { rerender } = renderForm({ errors: undefined });
+      expect(window.scrollTo).not.toHaveBeenCalled();
+
+      rerender(<Form {...baseProps} errors={{ email: ['Invalid'] }} />);
+      await waitFor(() => {
+        expect(window.scrollTo).toHaveBeenCalled();
+      });
+    });
+
+    it('does NOT scroll when errors change from truthy -> falsy', async () => {
+      const { rerender } = renderForm({ errors: { x: ['oops'] } });
+
+      // initial effect
+      await waitFor(() => {
+        expect(window.scrollTo).toHaveBeenCalledTimes(1);
+      });
+
+      jest.clearAllMocks();
+
+      rerender(<Form {...baseProps} errors={null} />);
+      // Should not scroll when errors become falsy
+      await waitFor(() => {
+        expect(window.scrollTo).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -23,11 +23,36 @@ RSpec.describe Articles::Attributes, type: :service do
       it "doesn't have attributes that were not passed" do
         expect(attrs_for_update.key?(:title)).to be false
         expect(attrs_for_update.key?(:video_thumbnail_url)).to be false
+        expect(attrs_for_update.key?(:video_source_url)).to be false
       end
 
       it "has passed attributes" do
         expect(attrs_for_update[:body_markdown]).to include("Hey this is the article")
         expect(attrs_for_update[:organization_id]).to eq(2)
+      end
+
+      it "allows video_source_url" do
+        video_attrs = few_attributes.merge(video_source_url: "https://youtube.com/watch?v=123")
+        attrs = described_class.new(video_attrs, user).for_update
+        expect(attrs.key?(:video_source_url)).to be true
+        expect(attrs[:video_source_url]).to eq("https://youtube.com/watch?v=123")
+      end
+
+      context "with ai_disclosure_level" do
+        it "allows ai_disclosure_level when enable_ai_disclosure is true" do
+          allow(Settings::General).to receive(:enable_ai_disclosure).and_return(true)
+          ai_attrs = few_attributes.merge(ai_disclosure_level: "some_ai")
+          attrs = described_class.new(ai_attrs, user).for_update
+          expect(attrs.key?(:ai_disclosure_level)).to be true
+          expect(attrs[:ai_disclosure_level]).to eq("some_ai")
+        end
+
+        it "strips ai_disclosure_level when enable_ai_disclosure is false" do
+          allow(Settings::General).to receive(:enable_ai_disclosure).and_return(false)
+          ai_attrs = few_attributes.merge(ai_disclosure_level: "some_ai")
+          attrs = described_class.new(ai_attrs, user).for_update
+          expect(attrs.key?(:ai_disclosure_level)).to be false
+        end
       end
     end
 

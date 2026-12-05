@@ -26,6 +26,12 @@ RSpec.describe GlitchTag, type: :liquid_tag do
       expect { generate_tag(valid_id) }.not_to raise_error
     end
 
+    it "rejects a blank glitch tag with the invalid input message" do
+      expect do
+        generate_tag("")
+      end.to raise_error(StandardError, I18n.t("liquid_tags.glitch_tag.invalid_glitch_id"))
+    end
+
     it "does not accept double quotes" do
       expect { generate_tag(id_with_quotes) }.to raise_error(StandardError)
     end
@@ -82,6 +88,23 @@ RSpec.describe GlitchTag, type: :liquid_tag do
       template = generate_tag(id_starting_with_tilde)
       expected = "src=\"#{base_uri}some-id?path=index.html"
       expect(template.render(nil)).to include(expected)
+    end
+  end
+
+  describe "#url" do
+    def generate_tag(id)
+      Liquid::Template.register_tag("glitch", GlitchTag)
+      Liquid::Template.parse("{% glitch #{id} %}")
+    end
+
+    it "extracts the slug from a full editor URL" do
+      template = generate_tag("https://glitch.com/edit/#!/some-id")
+      expect(template.render(nil)).to include("src=\"#{base_uri}some-id?")
+    end
+
+    it "extracts the slug from a subdomain URL" do
+      template = generate_tag("https://some-id.glitch.me")
+      expect(template.render(nil)).to include("src=\"#{base_uri}some-id?")
     end
   end
 end

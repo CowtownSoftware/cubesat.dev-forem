@@ -13,33 +13,28 @@ class ModerationsController < ApplicationController
 
   def index
     skip_authorization
+    return respond_with_user_suspended if current_user&.spam_or_suspended?
     return unless current_user&.trusted?
 
     @feed = params[:state] == "latest" ? "latest" : "inbox"
     @members = params[:members].in?(%w[new not_new]) ? params[:members] : "all"
 
-    # exclude articles from users that have suspended or spam role
-    role_ids = Role.where(name: %i[spam suspended]).ids
-    articles = Article.published
-      .where("NOT EXISTS (SELECT 1 FROM users_roles WHERE users_roles.user_id = articles.user_id AND
-             role_id IN (?))", role_ids)
-      .order(published_at: :desc).limit(70)
+    # Use the optimized service to fetch articles
+    @articles = Moderations::ArticleFetcherService.new(
+      user: current_user,
+      feed: @feed,
+      members: @members,
+      tag: params[:tag],
+    ).call
 
-    articles = articles.cached_tagged_with(params[:tag]) if params[:tag].present?
-    if @feed == "inbox"
-      articles = articles
-        .joins("LEFT OUTER JOIN reactions ON articles.id = reactions.reactable_id AND
-               reactions.reactable_type = 'Article' AND reactions.user_id = #{current_user.id}")
-        .where("articles.score >= ? AND articles.score <= ?", SCORE_MIN, SCORE_MAX)
-        .where(reactions: { id: nil })
+    # Cache tag-related queries
+    if params[:tag].present?
+      @tag = Rails.cache.fetch("moderations_tag_#{params[:tag]}", expires_in: 1.hour) do
+        Tag.find_by(name: params[:tag]) || not_found
+      end
     end
-    if @members == "new"
-      articles = articles.where("nth_published_by_author > 0 AND nth_published_by_author < 4")
-    elsif @members == "not_new"
-      articles = articles.where("nth_published_by_author > 3")
-    end
-    @articles = articles.includes(:user).to_json(JSON_OPTIONS)
-    @tag = Tag.find_by(name: params[:tag]) || not_found if params[:tag].present?
+
+    # Cache user tag queries
     @current_user_tags = current_user.moderator_for_tags
     @current_user_following_tags = current_user.currently_following_tags.pluck(:name) - @current_user_tags
   end
@@ -52,6 +47,7 @@ class ModerationsController < ApplicationController
   def comment
     authorize(Comment, :moderate?)
     @moderatable = Comment.find(params[:id_code].to_i(26))
+    not_found unless comment_visible_to_moderator?(@moderatable)
 
     render template: "moderations/mod"
   end
@@ -71,11 +67,33 @@ class ModerationsController < ApplicationController
     authorize(Article, :moderate?)
 
     @tag_adjustment = TagAdjustment.new
-    @moderatable = Article.find_by(slug: params[:slug])
+    article_scope = elevated_moderator? ? Article : Article.published
+    @moderatable = article_scope.find_by(slug: params[:slug])
     not_found unless @moderatable
-    @tag_moderator_tags = Tag.with_role(:tag_moderator, current_user)
+
+    @tag_moderator_tags = Tag.moderated_by(current_user)
     @allowed_to_adjust = @moderatable.instance_of?(Article) && (
       current_user.super_admin? || @tag_moderator_tags.any?)
     @hidden_comments = @moderatable.comments.where(hidden_by_commentable_user: true)
+  end
+
+  def elevated_moderator?(include_support: false)
+    current_user.any_admin? ||
+      current_user.super_moderator? ||
+      (include_support && current_user.support_admin?)
+  end
+
+  def comment_visible_to_moderator?(comment)
+    return true if elevated_moderator?(include_support: true)
+    return false if comment.deleted?
+
+    case comment.commentable_type
+    when "Article"
+      Article.published.exists?(id: comment.commentable_id)
+    when "PodcastEpisode"
+      PodcastEpisode.available.exists?(id: comment.commentable_id)
+    else
+      false
+    end
   end
 end

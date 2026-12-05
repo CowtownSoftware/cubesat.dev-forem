@@ -1,4 +1,5 @@
-/* global activateRunkitTags */
+import { locale } from '@utilities/locale';
+import { initializeMermaidDiagrams } from '@utilities/mermaidDiagrams';
 
 function getAndShowPreview(preview, editor) {
   function attachTwitterTimelineScript() {
@@ -16,7 +17,7 @@ function getAndShowPreview(preview, editor) {
     if (body.processed_html.includes('twitter-timeline')) {
       attachTwitterTimelineScript();
     }
-    activateRunkitTags();
+    initializeMermaidDiagrams(preview);
   }
 
   const payload = JSON.stringify({
@@ -46,24 +47,31 @@ function handleCommentPreview(event) {
   if (editor.value !== '') {
     if (form.classList.contains('preview-open')) {
       form.classList.toggle('preview-open');
-      trigger.innerHTML = 'Preview';
+      trigger.innerHTML = locale('core.comments_preview');
     } else {
       getAndShowPreview(preview, editor);
       const editorHeight = editor.offsetHeight + 43; // not ideal but prevents jumping screen
       preview.style.minHeight = `${editorHeight}px`;
-      trigger.innerHTML = 'Continue editing';
+      trigger.innerHTML = locale('core.comments_continue_editing');
       form.classList.toggle('preview-open');
     }
   }
 }
 
 export function initializeCommentPreview() {
+  // Always expose the handler so server-rendered inline `onclick` attributes
+  // (e.g. comment notifications loaded later via pagination) can call it.
+  window.handleCommentPreview = handleCommentPreview;
+
   const previewButton = document.getElementsByClassName('preview-toggle')[0];
 
   if (!previewButton) {
     return;
   }
 
-  window.handleCommentPreview = handleCommentPreview;
-  previewButton.addEventListener('click', handleCommentPreview);
+  // Buttons with an inline onclick already invoke the handler; attaching a
+  // listener too would fire it twice per click and toggle the preview back off.
+  if (!previewButton.getAttribute('onclick')) {
+    previewButton.addEventListener('click', handleCommentPreview);
+  }
 }

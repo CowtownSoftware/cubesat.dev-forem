@@ -1,0 +1,42 @@
+<p>
+  <em>
+    <strong>Temos duas versões do editor</strong>.
+    Se preferir editar o título e as tags em campos separados, mude para a opção « rich + markdown » em
+    <a href="<%= user_settings_path(:customization) %>">Configurações → Personalização</a>.
+  </em>
+</p>
+
+<details class="crayons-details p-3 mb-2 bg-base-inverted border border-base-20 radius-auto">
+  <summary class="fs-xl fw-bold cursor-pointer" id="things-to-know">
+    O que saber
+  </summary>
+  <div class="mt-3">
+    <ul>
+      <li>Este editor usa <a href="https://jekyllrb.com/docs/frontmatter">Jekyll front matter</a> e inclui a mesma barra de ferramentas de formatação Markdown do editor rico.</li>
+      <li>Na maioria das vezes, você pode escrever HTML diretamente em suas publicações.</li>
+      <li>Oferecemos suporte a tags Liquid nativas e personalizadas! Experimente incorporar um Tweet, vídeo do YouTube ou issue do GitHub usando a URL completa: <code>{% embed https://... %}</code>.</li>
+      <li>Adicione até quatro tags separadas por vírgula por publicação e use um título claro e descritivo com palavras-chave relevantes.</li>
+      <li>Links para publicações não publicadas (rascunhos ou agendadas) podem ser compartilhados para revisão.</li>
+      <li>Quando estiver pronto para publicar, defina a variável <code>published</code> como <strong>true</strong> ou clique em Publicar.</li>
+    </ul>
+  </div>
+</details>
+
+<details class="crayons-details p-3 mb-2 bg-base-inverted border border-base-20 radius-auto">
+  <summary class="fs-xl fw-bold cursor-pointer" id="front-matter">
+    Front Matter
+  </summary>
+  <div class="mt-3">
+    <p>Variáveis personalizadas definidas para cada publicação, localizadas entre as linhas de três traços (<code>---</code>) no topo do editor:</p>
+    <ul>
+      <li><strong>title:</strong> o título do seu artigo</li>
+      <li><strong>published:</strong> booleano que determina se o seu artigo está publicado ou não</li>
+      <li><strong>description:</strong> descrição exibida nos cartões do Twitter e Open Graph</li>
+      <li><strong>tags:</strong> máximo de quatro tags, separadas por vírgula</li>
+      <li><strong>canonical_url:</strong> link para a versão canônica do conteúdo</li>
+      <li><strong>cover_image:</strong> imagem de capa da publicação, aceita uma URL (tamanho ideal: 1000 x 420)</li>
+      <li><strong>series:</strong> nome da série de publicações</li>
+      <li><strong>ai_disclosure_level:</strong> divulgação de uso de IA (<code>not_disclosed</code>, <code>no_ai</code>, <code>some_ai</code>, <code>fully_autonomous</code>)</li>
+    </ul>
+  </div>
+</details>

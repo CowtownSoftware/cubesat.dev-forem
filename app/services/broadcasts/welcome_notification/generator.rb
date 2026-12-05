@@ -16,7 +16,7 @@ module Broadcasts
         notification_methods.each do |method|
           send method unless notification_enqueued # rubocop:disable Style/Send
         rescue ActiveRecord::RecordNotFound => e
-          Honeybadger.notify(e)
+          Rails.error.report(e)
         end
       end
 
@@ -95,7 +95,7 @@ module Broadcasts
       end
 
       def commented_on_welcome_thread?
-        welcome_thread = Article.admin_published_with("welcome").first
+        welcome_thread = Article.cached_admin_published_with("welcome")
         Comment.where(commentable: welcome_thread, user: user).any?
       end
 

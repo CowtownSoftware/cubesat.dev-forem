@@ -18,6 +18,13 @@ function addRelevantButtonsToArticle(user) {
     const scheduled = JSON.parse(articleContainer.dataset.scheduled);
 
     if (parseInt(articleContainer.dataset.authorId, 10) === user.id) {
+
+      const reportButton = document.getElementById("ReportButtonAuthor"); 
+
+if (reportButton) {
+  reportButton.style.display = "none"; // Hide the Report button if the Author is viewing its own post
+}
+
       actions.push(
         `<a class="crayons-btn crayons-btn--s crayons-btn--ghost px-2" href="${articleContainer.dataset.path}/edit" rel="nofollow">Edit</a>`,
       );
@@ -97,6 +104,31 @@ function addRelevantButtonsToComments(user) {
   }
 }
 
+function addAdminProfileLinks(user) {
+  if (!user.admin) return;
+
+  // Placeholders in user context menus (profile and comment dropdowns)
+  var adminButts = document.getElementsByClassName('admin-actions');
+  for (let i = 0; i < adminButts.length; i += 1) {
+    let butt = adminButts[i];
+    if (butt.dataset.initialized === 'true') continue;
+
+    let link = document.createElement('a');
+    link.href = butt.dataset.path;
+    link.rel = 'nofollow';
+    link.className = 'crayons-link crayons-link--block';
+    link.dataset.noInstant = '';
+    link.textContent = butt.dataset.text;
+    if (butt.hasAttribute('aria-label')) {
+      link.setAttribute('aria-label', butt.getAttribute('aria-label'));
+    }
+    butt.appendChild(link);
+    butt.classList.remove('hidden');
+    butt.classList.add('block');
+    butt.dataset.initialized = 'true';
+  }
+}
+
 function setCurrentUserToNavBar(user) {
   const userNavLink = document.getElementById('first-nav-link');
   userNavLink.href = `/${user.username}`;
@@ -118,4 +150,5 @@ function initializeBaseUserData() {
   initializeProfileImage(user);
   addRelevantButtonsToArticle(user);
   addRelevantButtonsToComments(user);
+  addAdminProfileLinks(user);
 }

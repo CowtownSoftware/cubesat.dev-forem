@@ -1,6 +1,14 @@
 ---
 fr:
   views:
+    auth:
+      welcome_to_subforem: "Bienvenue sur %{community_name} — partie du réseau Forem !"
+      create:
+        text: Créer un compte
+        aria_label: Créer un nouveau compte
+      login:
+        text: Se connecter
+        aria_label: Se connecter
     badges:
       meta:
         title: Badges
@@ -74,30 +82,7 @@ fr:
         description: My saved posts.
         og:
           title: Reading List - %{community}
-    search:
-      heading: Search results%{for}
-      for: " for %{query}"
-      placeholder: Recherche...
-      icon:
-        aria_label: Search
-        title: Search
-      nav:
-        posts: Posts
-        podcasts: Podcasts
-        people: People
-        comments: Comments
-        my_posts: My posts only
-        organizations: Organizations
-        tags: Tags
-      sort:
-        aria_label: Search result sort options
-        relevance: Most Relevant
-        newest: Newest
-        oldest: Oldest
-      meta:
-        title: Search Results%{for}
-        for: " for %{query}"
-        description: "%{site} => Search Results"
+
     series:
       meta:
         description: View %{title} on %{site}
@@ -116,14 +101,27 @@ fr:
         week: Week
         month: Month
         infinity: Infinity
-      readers: Readers Summary
-      followers: New Followers Summary
-      reactions: "Reactions Summary ❤🦄🔖"
-      comments: "Comments Summary 💬"
+      readers: Lecteurs
+      readers_description: "Pages vues de tous les visiteurs (les vues anonymes sont estimées). Le temps de lecture est suivi uniquement pour les lecteurs connectés."
+      followers: Nouveaux abonnés
+      reactions: "Réactions"
+      comments: "Commentaires"
       traffic:
-        text: "Traffic Source Summary 🚦"
+        text: "Sources de trafic"
         source: Source
         views: Views
+      reactions_history: "Historique des réactions"
+      by: par
+      gem: Pépite
+      top_contributors:
+        heading: Meilleurs participants
+      status:
+        unpublished: Dépublié
+      unpublished_description: "Cet article est actuellement dépublié. Affichage de l'activité historique lorsqu'il était en ligne."
+      never_published:
+        draft_heading: "Cet article n'a jamais été publié"
+        scheduled_heading: "Cet article n'a pas encore été publié"
+        description: "Les statistiques apparaîtront ici une fois cet article mis en ligne."
     sticky:
       joined: Rejoint
       default_cta: Learn more
@@ -140,4 +138,5 @@ fr:
           description: All videos on %{community}
       heading: "%{community} en Vidéo"
       beta_html: "<strong>Vidéo est en bêta:</strong> %{contact}"
+      max_file_size: "Taille maximale du fichier : %{size}."
       upload: "🎥 Télécharger un fichier vidéo 🙌"

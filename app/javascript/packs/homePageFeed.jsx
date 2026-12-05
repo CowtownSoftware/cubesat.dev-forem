@@ -5,7 +5,8 @@ import { Feed } from '../articles/Feed';
 import { TodaysPodcasts, PodcastEpisode } from '../podcasts';
 import { articlePropTypes } from '../common-prop-types';
 import { createRootFragment } from '../shared/preact/preact-root-fragment';
-import { getUserDataAndCsrfToken } from '@utilities/getUserDataAndCsrfToken';
+import { getUserDataAndCsrfTokenSafely } from '@utilities/getUserDataAndCsrfToken';
+import { NoResults } from '../shared/components/NoResults';
 
 /**
  * Sends analytics about the featured article.
@@ -57,18 +58,19 @@ function feedConstruct(
   };
 
   const feedStyle = JSON.parse(document.body.dataset.user).feed_style;
+  const isRoot = document.body.dataset.isRootSubforem === 'true';
 
   if (imageItem) {
     sendFeaturedArticleGoogleAnalytics(imageItem.id);
     sendFeaturedArticleAnalyticsGA4(imageItem.id);
   }
 
-  return feedItems.map((item) => {
+  return feedItems.map((item, index) => {
     // billboard is an html string
     if (typeof item === 'string') {
       return (
         <div
-          key={item.id}
+          key={`billboard-${index}`}
           // eslint-disable-next-line react/no-danger
           dangerouslySetInnerHTML={{
             __html: item,
@@ -89,11 +91,13 @@ function feedConstruct(
           article={item}
           pinned={item.id === pinnedItem?.id}
           isFeatured={item.id === imageItem?.id}
+          isRoot={isRoot}
           feedStyle={feedStyle}
           isBookmarked={bookmarkedFeedItems.has(item.id)}
-          saveable={item.user_id != currentUserId}
-          // For "saveable" props, "!=" is used instead of "!==" to compare user_id
-          // and currentUserId because currentUserId is a String while user_id is an Integer
+          currentUserId={currentUserId}
+          saveable={Boolean(currentUserId) && item.user_id != currentUserId}
+        // For "saveable" props, "!=" is used instead of "!==" to compare user_id
+        // and currentUserId because currentUserId is a String while user_id is an Integer
         />
       );
     }
@@ -132,9 +136,20 @@ PodcastEpisodes.propTypes = {
  * Renders the main feed.
  */
 export const renderFeed = async (timeFrame, afterRender) => {
-  const feedContainer = document.getElementById('homepage-feed');
+  let feedContainer = document.getElementById('homepage-feed');
+  let replaceNode = feedContainer ? feedContainer.firstElementChild : undefined;
 
-  const { currentUser } = await getUserDataAndCsrfToken();
+  if (!feedContainer) {
+    const renderedFeed = document.getElementById('rendered-article-feed');
+    if (renderedFeed) {
+      feedContainer = renderedFeed.parentNode;
+      replaceNode = renderedFeed;
+    } else {
+      return;
+    }
+  }
+
+  const { currentUser } = await getUserDataAndCsrfTokenSafely();
   const currentUserId = currentUser && currentUser.id;
 
   const callback = ({
@@ -143,10 +158,37 @@ export const renderFeed = async (timeFrame, afterRender) => {
     feedItems,
     bookmarkedFeedItems,
     bookmarkClick,
+    isLoading,
   }) => {
-    if (feedItems.length === 0) {
-      // Fancy loading ✨
+    // Show loading state while fetching data
+    if (isLoading) {
       return <FeedLoading />;
+    }
+
+    // Check if we have actual content (not just billboards)
+    const hasActualContent = feedItems.some(item =>
+      typeof item === 'object' && item.id && item.id !== 'dummy-story'
+    );
+
+    if (feedItems.length === 0 || !hasActualContent) {
+      // Determine feed type from localStorage or URL
+      let feedTypeOf = localStorage?.getItem('current_feed');
+      if (window.location.pathname === '/curated') {
+        feedTypeOf = 'curated';
+      } else if (window.location.pathname === '/following' || window.location.pathname === '/following/latest') {
+        feedTypeOf = 'following';
+      } else if (window.location.pathname === '/discover') {
+        feedTypeOf = 'discover';
+      } else if (feedTypeOf !== 'discover' && feedTypeOf !== 'following' && feedTypeOf !== 'curated') {
+        feedTypeOf = 'discover';
+      }
+      const feedType = feedTypeOf === 'following' ? 'following' : (feedTypeOf === 'curated' ? 'curated' : 'discover');
+
+      return (
+        <NoResults
+          feedType={feedType}
+        />
+      );
     }
 
     return (
@@ -165,10 +207,12 @@ export const renderFeed = async (timeFrame, afterRender) => {
 
   render(
     <Feed
+      key={window.location.pathname}
       timeFrame={timeFrame}
+      feedLocation={window.location.pathname}
       renderFeed={callback}
       afterRender={afterRender}
     />,
-    createRootFragment(feedContainer, feedContainer.firstElementChild),
+    createRootFragment(feedContainer, replaceNode),
   );
 };

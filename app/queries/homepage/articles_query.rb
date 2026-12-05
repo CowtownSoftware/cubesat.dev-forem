@@ -1,10 +1,12 @@
 module Homepage
   class ArticlesQuery
     ATTRIBUTES = %i[
+      ai_disclosure_level
       cached_tag_list
       comments_count
       crossposted_at
       displayed_comments_count
+      favorited_by_user_id
       id
       organization_id
       path
@@ -12,12 +14,15 @@ module Homepage
       published_at
       reading_time
       title
+      type_of
       user_id
       video_duration_in_seconds
       video_thumbnail_url
     ].freeze
     DEFAULT_PER_PAGE = 60
     MAX_PER_PAGE = 100
+    MAX_PAGE = 100
+    MAX_OFFSET = 10_000
 
     SORT_PARAMS = %i[hotness_score public_reactions_count published_at].freeze
     DEFAULT_SORT_DIRECTION = :desc
@@ -39,8 +44,7 @@ module Homepage
       page: 0,
       per_page: DEFAULT_PER_PAGE
     )
-      @relation = Article.published.select(*ATTRIBUTES)
-        .includes(:distinct_reaction_categories)
+      @relation = Article.published.from_subforem.select(*ATTRIBUTES)
 
       @approved = approved
       @published_at = published_at
@@ -57,6 +61,8 @@ module Homepage
     end
 
     def call
+      return Article.none if beyond_max_offset?
+
       filter.merge(sort).merge(paginate)
     end
 
@@ -66,13 +72,13 @@ module Homepage
                 :sort_by, :sort_direction, :page, :per_page
 
     def filter
+      @relation = @relation.full_posts
       @relation = @relation.where(approved: approved) unless approved.nil?
       @relation = @relation.where(published_at: published_at) if published_at.present?
       @relation = @relation.where(user_id: user_id) if user_id.present?
       @relation = @relation.where(organization_id: organization_id) if organization_id.present?
       @relation = @relation.cached_tagged_with_any(tags) if tags.any?
       @relation = @relation.not_cached_tagged_with_any(hidden_tags) if hidden_tags.any?
-      @relation = @relation.includes(:distinct_reaction_categories)
       @relation = @relation.where("score >= 0") # Never return negative score articles
 
       relation
@@ -81,11 +87,18 @@ module Homepage
     def sort
       return relation unless SORT_PARAMS.include?(sort_by&.to_sym)
 
-      relation.order(sort_by => sort_direction)
+      # Articles often share the same value (public_reactions_count, or
+      # published_at for bulk imports), so add id as a tiebreaker. Without it
+      # offset pagination can repeat or skip rows between pages.
+      relation.order(sort_by => sort_direction).order(id: sort_direction)
     end
 
     def paginate
       relation.page(page).per(per_page)
+    end
+
+    def beyond_max_offset?
+      page > MAX_PAGE || ((page - 1) * per_page) >= MAX_OFFSET
     end
   end
 end

@@ -43,7 +43,7 @@
   ***********************************************/
 
   /* Main colors */
-  --body-bg: rgb(var(--grey-100));
+  --body-bg: rgb(var(--grey-50));
   --body-color: rgb(var(--grey-900));
   --body-color-inverted: rgb(var(--white));
 
@@ -56,12 +56,15 @@
   --card-tertiary-bg: rgb(var(--grey-100));
   --card-tertiary-bg-hover: rgba(var(--grey-200), 0.55);
   --card-secondary-color: rgb(var(--grey-700));
-  --card-border: rgba(var(--grey-900), 0.1);
-  --card-secondary-border: rgba(var(--grey-900), 0.05);
+  --card-border: rgba(var(--grey-900), 0.09);
+  --card-secondary-border: rgba(var(--grey-900), 0.04);
+  --card-shadow: 0 0 0 1px rgba(var(--grey-900), 0.07), 0 1px 2px rgba(var(--black), 0.03);
+  --card-shadow-hover: 0 0 0 1px rgba(var(--grey-900), 0.13), 0 2px 6px rgba(var(--black), 0.05);
 
   /* Header */
   --header-bg: rgb(var(--white));
-  --header-shadow: rgba(var(--black), 0.1);
+  --header-shadow: rgba(var(--black), 0.066);
+  --header-border: rgba(var(--grey-900), 0.08);
 
   /* Footer */
   --footer-bg: rgb(var(--grey-200));
@@ -86,7 +89,7 @@
   --button-primary-inverted-color-hover: var(--base-0);
 
   /* Secondary buttons */
-  --button-secondary-bg: var(--base-20);
+  --button-secondary-bg: var(--base-10);
   --button-secondary-bg-hover: var(--base-30);
   --button-secondary-color: var(--base-80);
   --button-secondary-color-hover: var(--base-100);
@@ -117,8 +120,8 @@
   /* Forms */
   --form-bg: rgb(var(--white));
   --form-bg-focus: rgb(var(--white));
-  --form-border: rgb(var(--grey-300));
-  --form-border-hover: rgb(var(--grey-400));
+  --form-border: rgb(var(--grey-200));
+  --form-border-hover: rgb(var(--grey-300));
   --form-border-focus: var(--focus);
   --form-placeholder-color: rgb(var(--grey-600));
 
@@ -165,6 +168,8 @@
   --reaction-custom-bg: rgb(var(--green-600), 0.1);
   --reaction-save-color: rgb(var(--indigo-600));
   --reaction-save-bg: rgba(var(--indigo-600), 0.1);
+  --reaction-favorite-color: rgb(var(--yellow-600));
+  --reaction-favorite-bg: rgba(var(--yellow-600), 0.1);
   --reaction-comment-color: rgb(var(--yellow-500));
   --reaction-comment-bg: rgba(var(--yellow-500), 0.1);
 
@@ -396,14 +401,16 @@
 
   /* Focus */
   --focus: var(--accent-brand);
+  --focus-halo: rgba(var(--accent-brand-rgb), 0.18);
 
   /* Divider */
   --divider: rgb(var(--grey-200));
 
+  /* Text selection */
+  --selection-bg: rgba(var(--accent-brand-rgb), 0.18);
+
   /* Shadows */
-  --shadow-1: 0 10px 15px -3px rgba(var(--black), 0.1),
-    0 4px 6px -2px rgba(var(--black), 0.05), 0 0 0 1px rgba(var(--black), 0.1);
-  --shadow-2: 0 20px 25px -5px rgba(var(--black), 0.1),
-    0 10px 10px -5px rgba(var(--black), 0.05), 0 0 0 1px rgba(var(--black), 0.1);
-  --shadow-smooth: 0px 8px 16px rgba(0, 0, 0, 0.06);
+  --shadow-1: rgba(var(--black), 0.04) 0px 0px 0px 1px, rgba(var(--black), 0.03) 0px 3px 6px, rgba(var(--black), 0.04) 0px 9px 24px;
+  --shadow-2: rgba(var(--black), 0.05) 0px 0px 0px 1px, rgba(var(--black), 0.08) 0px 3px 6px, rgba(var(--black), 0.12) 0px 9px 24px;
+  --shadow-smooth: rgba(var(--black), 0.02) 0px 4px 12px;
 }

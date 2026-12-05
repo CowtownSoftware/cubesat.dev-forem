@@ -31,16 +31,26 @@ RSpec.describe GitPitchTag, type: :liquid_tag do
       html.tr("\n", " ").delete(" ")
     end
 
+    it "rejects a blank gitpitch tag with the invalid input message" do
+      expect do
+        generate_tag("")
+      end.to raise_error(StandardError, I18n.t("liquid_tags.git_pitch_tag.invalid_gitpitch_url"))
+    end
+
     it "rejects invalid gitpitch url" do
       expect do
-        generate_new_liquid("really_long_invalid_link")
+        generate_tag("really_long_invalid_link")
       end.to raise_error(StandardError)
+
+      bad_links.each do |link|
+        expect { generate_tag(link) }.to raise_error(StandardError)
+      end
     end
 
     it "accepts valid gitpitch url" do
       valid_links.each do |link|
         liquid = generate_tag(link)
-        expect(liquid.render.tr("\n", " ").delete(" ")).to eq(generate_script(link))
+        expect(liquid.render.tr("\n", " ").delete(" ")).to include(generate_script(link))
       end
     end
   end

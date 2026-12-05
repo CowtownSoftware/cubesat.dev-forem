@@ -1,7 +1,7 @@
 <% navigation_links = Rails.cache.fetch("navigation_links", expires_in: 15.minutes) do
      {
-       default_nav_ids: NavigationLink.default_section.ordered.ids,
-       other_nav_ids: NavigationLink.other_section.ordered.ids
+       default_nav_ids: NavigationLink.from_subforem.default_section.ordered.ids,
+       other_nav_ids: NavigationLink.from_subforem.other_section.ordered.ids
      }
    end %>
 
@@ -10,7 +10,7 @@
   <div id="footer-container" class="crayons-footer__container">
 
 
-    <% cache "footer-billboard-#{user_signed_in?}", expires_in: 30.minutes do %>
+    <% cache "footer-billboard-#{user_signed_in?}-#{request.host}-#{RequestStore.store[:subforem_id]}", expires_in: 3.minutes do %>
       <% footer_billboard = Billboard.for_display(area: "footer", user_signed_in: user_signed_in?) %>
       <% if footer_billboard %>
         <%= render partial: "shared/billboard", locals: { billboard: footer_billboard, data_context_type: BillboardEvent::CONTEXT_TYPE_HOME } %>
@@ -22,17 +22,17 @@
     </p>
 
     <ul class="footer__nav-links flex gap-2 justify-center flex-wrap fs-s p-0" style="" />
-      <%= render partial: "layouts/nav_link", collection: NavigationLink.where(id: navigation_links[:default_nav_ids]).ordered, as: :link, cached: true %>
+      <%= render partial: "layouts/nav_link", collection: NavigationLink.from_subforem.where(id: navigation_links[:default_nav_ids]).ordered, as: :link, cached: true %>
     </ul>
 
     <ul class="footer__nav-links flex gap-2 justify-center flex-wrap fs-s p-0" style="" />
-      <%= render partial: "layouts/nav_link", collection: NavigationLink.where(id: navigation_links[:other_nav_ids]).ordered, as: :link, cached: true %>
+      <%= render partial: "layouts/nav_link", collection: NavigationLink.from_subforem.where(id: navigation_links[:other_nav_ids]).ordered, as: :link, cached: true %>
     </ul>
 
     <div class="fs-s">
       <%# The following copy is necessary for compatibility with the Forem AGPL licence which requires instances to link back to the source. %>
       <p><%= t("views.main.footer.built.text_html",
-               forem: link_to(t("views.main.footer.built.forem"), "https://github.com/sujanstha/forem", class: "c-link c-link--branded", target: "_blank", rel: "noopener nofollow")) %></p>
+               forem: link_to(t("views.main.footer.built.forem"), "https://github.com/CowtownSoftware/cubesat.dev-forem", class: "c-link c-link--branded", target: "_blank", rel: "noopener nofollow")) %></p>
       <p><%= t("views.main.footer.powered.text_html",
                community: community_name,
                copyright: copyright_notice) %></p>

@@ -1,13 +1,21 @@
 import { h } from 'preact';
 import PropTypes from 'prop-types';
 import { articlePropTypes } from '../../common-prop-types';
+import { Icon } from '@crayons';
 import { MinimalProfilePreviewCard } from '../../profilePreviewCards/MinimalProfilePreviewCard';
 import { PublishDate } from './PublishDate';
+import RobotIcon from '@images/robot.svg';
+
+/* global timeAgo */
 
 export const Meta = ({ article, organization }) => {
   const orgArticleIndexClassAbsent = !document.getElementById(
     'organization-article-index',
   );
+
+  if (article.title === '[Boost]') {
+    return '';
+  }
 
   return (
     <div className="crayons-story__meta">
@@ -61,6 +69,7 @@ export const Meta = ({ article, organization }) => {
             profileImage={article.user.profile_image_90}
             userId={article.user_id}
             subscriber={article.user.cached_base_subscriber ? 'true' : 'false'}
+            communityLeader={article.user.cached_community_leader ? 'true' : 'false'}
           />
           {organization &&
             !document.getElementById('organization-article-index') && (
@@ -76,14 +85,48 @@ export const Meta = ({ article, organization }) => {
                 </a>
               </span>
             )}
+          {article.type_of === 'status' && (<div class='color-base-60 pl-1 inline-block fs-xs'>{timeAgo({
+              oldTimeInSeconds: article.published_at_int,
+              formatter: (x) => x,
+              maxDisplayedAge: 60 * 60 * 24 * 7,
+            })}</div>)}
+          {article.type_of === 'status' && article.edited_at > article.published_timestamp && (<div class='color-base-60 pl-1 inline-block fs-xs'>(Edited)</div>)}
         </div>
-        <a href={article.path} className="crayons-story__tertiary fs-xs">
-          <PublishDate
-            readablePublishDate={article.readable_publish_date}
-            publishedTimestamp={article.published_timestamp}
-            publishedAtInt={article.published_at_int}
-          />
-        </a>
+        {article.type_of !== 'status' && (
+          <div className="flex items-center">
+            <a href={article.url} className="crayons-story__tertiary fs-xs">
+              <PublishDate
+                readablePublishDate={article.readable_publish_date}
+                publishedTimestamp={article.published_timestamp}
+                publishedAtInt={article.published_at_int}
+              />
+            </a>
+            {(article.ai_disclosure_level === 'some_ai' || article.ai_disclosure_level === 3 || article.ai_disclosure_level === 'fully_autonomous' || article.ai_disclosure_level === 5) && (
+              <span
+                className="crayons-hover-tooltip inline-flex items-center ml-2 color-base-60 cursor-help"
+                data-tooltip={
+                  article.ai_disclosure_level === 'fully_autonomous' || article.ai_disclosure_level === 5
+                    ? 'Disclosed as fully AI-generated'
+                    : 'Disclosed as AI-assisted'
+                }
+                role="img"
+                tabIndex={0}
+                aria-label={
+                  article.ai_disclosure_level === 'fully_autonomous' || article.ai_disclosure_level === 5
+                    ? 'Disclosed as fully AI-generated'
+                    : 'Disclosed as AI-assisted'
+                }
+              >
+                <Icon
+                  src={RobotIcon}
+                  className="crayons-icon"
+                  style={{ width: 14, height: 14 }}
+                  aria-hidden="true"
+                />
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

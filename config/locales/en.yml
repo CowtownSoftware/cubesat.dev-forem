@@ -1,9 +1,39 @@
 ---
 en:
+  div: div
+  span: span
+  img: img
   contact_prompts:
     if_any_questions_html: <a href="/contact">Contact us</a> if you have any questions.
     if_continued_trouble_html: <a href="/contact">Contact us</a> if you continue having trouble.
     if_we_can_help_html: <a href="/contact">Contact us</a> if there is anything we can help with.
+  favorites:
+    favorite: Pick as gem
+    favorited: Picked as gem
+    favorited_by_you: Picked as gem by you
+    confirm:
+      title_article: Give this post a Gem?
+      title_comment: Give this comment a Gem?
+      body_article: Are you sure you want to give this post a Gem?
+      body_comment: Are you sure you want to give this comment a Gem?
+      submit: Give Gem
+      cancel: Cancel
+    modal:
+      title: Gem Picked!
+      body: You've picked this as a community gem!
+      remaining_zero: You have no more gems left to give out today.
+      remaining_one: You have 1 more gem left to give out today.
+      remaining_other: You have %{count} more gems left to give out today.
+      remaining_unlimited: You have unlimited gems to give out.
+      remaining_earned_zero: "You have no gems left to give."
+      remaining_earned_one: "You have 1 more gem to give."
+      remaining_earned_other: "You have %{count} more gems to give."
+      close: Got it
+    modal_exhausted:
+      title: Out of Gems
+      body: You have no more gems left to give out today. Your allowance will refresh soon!
+      body_earned: "You have no gems left to give. Each time one of your posts or comments is picked as a gem, you get another one to pass on."
+      close: Got it
   core:
     add_comment: Add comment
     beta: beta
@@ -13,12 +43,60 @@ en:
     follow: Follow
     follow_back: Follow back
     following: Following
+    image_upload_server_error: A server error has occurred!
     like: Like
     loading: loading...
     reaction: Reaction
     report_abuse: Report abuse
     search: Search
     success_settings: Successfully updated settings.
+    search_placeholder: Search...
+    search_find_related_posts: Find related posts...
+    search_powered_by: Powered by Algolia
+    search_submit_search: Submit search for advanced filtering.
+    search_displaying_recommendations: Displaying Algolia Recommendations — Start typing to search
+    article_form_save_changes: Save changes
+    article_form_schedule: Schedule
+    article_form_publish: Publish
+    article_form_loading_preview: Loading preview
+    article_form_preview_loaded: Preview loaded
+    article_form_co_authors: Co-authors
+    article_form_co_authors_description: Add up to 4 co-authors from %{org_name}.
+    article_form_co_authors_placeholder: Add up to 4...
+    article_form_co_author_invitations_description: Invite people who follow you. They'll be credited once they accept from their notifications.
+    article_form_co_author_invitations_placeholder: Search your followers...
+    article_form_co_author_invitations_declined: 'Declined: %{names}'
+    article_form_co_author_invitation_new: Invite on save
+    article_form_co_author_invitation_pending: Pending
+    article_form_co_author_invitation_accepted: Accepted
+    article_form_co_author_invitation_edit: Edit %{name}
+    article_form_co_author_invitation_remove: Remove %{name}
+    comments_preview: Preview
+    comments_continue_editing: Continue editing
+    survey_enter_response: Enter your response here...
+    survey_thank_you_response: Thank you for your response.
+    survey_thank_you_completing: Thank you for completing the survey!
+    dashboard_analytics_readers: Readers
+    dashboard_analytics_avg_read_time: avg. read time %{seconds}s
+    dashboard_analytics_comments: Comments
+    dashboard_analytics_reactions: Reactions
+    dashboard_analytics_unique_reactors: from %{count} unique users
+    dashboard_analytics_bookmarks: Bookmarks
+    dashboard_analytics_followers: New Followers
+    top_contributors_empty: No engagers found for this period.
+    top_contributors_reactions: reactions
+    top_contributors_comments: comments
+    top_contributors_gems: gems
+    top_contributors_weight_note: Gems and comments carry more weight
+    follower_engagement_ratio: "%{ratio}% of followers engaged"
+    follower_engagement_detail: "(%{engaged} of %{total})"
+    dashboard_analytics_no_data: No data available for this period
+    dashboard_analytics_no_referrers: No traffic sources yet
+    stats_by: by
+    editor_new_title: New post title here...
+    editor_body_placeholder: Write your post content here...
+    tags_field_label: Add up to 4 tags
+    tags_field_placeholder: Add up to 4 tags...
     counted_organization:
       one: "%{count} organization"
       other: "%{count} organizations"
@@ -29,6 +107,20 @@ en:
     following_everyone: "You're following %{details} (everyone)"
     you_are_following: "You're following"
     and: "and"
+    embed_sandbox:
+      deferred_message: "Interactive widget deferred to keep page performance smooth."
+      load_widget: "Load widget"
+      throttled_message: "Widget was throttled by performance protection."
+      reload_widget: "Reload widget"
+      dismiss: "Dismiss"
+      stopped_responding: "This widget stopped responding and was paused to keep your browser smooth."
+      slow_responding: "This widget is taking too long to respond."
+      pause: "Pause"
+      paused: "Widget paused."
+      resume_widget: "Resume widget"
+      reload: "Reload"
+      navigation_blocked: "Navigation inside this embedded widget was blocked for your security."
+      preview_error: "Unable to render sandboxed preview right now."
   datetime:
     distance_in_words_ago: # https://github.com/openstreetmap/openstreetmap-website/issues/2255
       about_x_hours:
@@ -153,6 +245,22 @@ en:
       manage_preferences: Manage preferences
       what_is_a_billboard: What's a billboard?
       report_billboard: Report billboard
+      edit_billboard: Edit billboard
+  admin_api:
+    errors:
+      user_not_found: "User not found"
+      identity_not_found: "Identity not found for user"
+      user_already_has_identity_for_provider: "User already has an identity for provider '%{provider}'"
+      identity_uid_taken: "Identity uid %{uid} (%{provider}) is already linked to another user"
+      invalid_notification_settings: "notification_setting must include at least one supported key (email_newsletter)"
+      invalid_identities: "identities must be an array of 1 to %{limit} entries"
+      cannot_merge_user_into_itself: "Cannot merge a user into itself"
+      merge_identity_conflict: "Merge could not complete: %{reason}"
+      unknown_provider: "Provider '%{provider}' is not configured"
+      invalid_status: "Status not allowed"
+      email_taken: "Email already in use"
+      email_invalid: "Email is invalid"
+      validation_failed: "Validation failed"
   errors:
     messages:
       accepted: must be accepted
@@ -169,6 +277,7 @@ en:
       greater_than: must be greater than %{count}
       greater_than_or_equal_to: must be greater than or equal to %{count}
       inclusion: is not included in the list
+      integer_only: Integer only. No sign allowed.
       invalid: is invalid
       less_than: must be less than %{count}
       less_than_or_equal_to: must be less than or equal to %{count}
@@ -178,6 +287,7 @@ en:
       odd: must be odd
       other_than: must be other than %{count}
       present: must be blank
+      processing_error: "Failed to manipulate, maybe it is not an image?"
       required: must exist
       taken: has already been taken
       too_long:

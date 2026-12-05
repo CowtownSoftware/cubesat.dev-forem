@@ -1,6 +1,7 @@
 ENV["RAILS_ENV"] = "test"
 # Temporary workaround for Ruby 3.0.6 / CGI udpate
 ENV["APP_DOMAIN"] = "forem.test"
+ENV["APP_PROTOCOL"] ||= "http://"
 require "knapsack_pro"
 require "simplecov"
 require "simplecov_json_formatter"
@@ -8,6 +9,7 @@ require "simplecov_json_formatter"
 if ENV["CI"]
   SimpleCov.formatter = SimpleCov::Formatter::JSONFormatter
 end
+SimpleCov.start("rails") unless ENV["COVERAGE"] == "false"
 KnapsackPro::Adapters::RSpecAdapter.bind
 KnapsackPro::Hooks::Queue.before_queue do |_queue_id|
   SimpleCov.command_name("rspec_ci_node_#{KnapsackPro::Config::Env.ci_node_index}")
@@ -28,8 +30,9 @@ require File.expand_path("../config/environment", __dir__)
 require "rspec/rails"
 abort("The Rails environment is running in production mode!") if Rails.env.production?
 
+# Rake tasks are only needed by `type: :task` specs (see the before(:all) hook below),
+# so avoid loading every task file on each RSpec boot.
 Rake.application = Rake::Application.new
-Rails.application.load_tasks
 
 # Add additional requires below this line. Rails is not loaded until this point!
 
@@ -37,6 +40,7 @@ require "fakeredis/rspec"
 require "pundit/matchers"
 require "pundit/rspec"
 require "sidekiq/testing"
+require_relative "support/rspec_retry_policy"
 require "test_prof/factory_prof/nate_heckler"
 require "validate_url/rspec_matcher"
 require "webmock/rspec"
@@ -89,9 +93,48 @@ Rack::Attack.enabled = false
 # see https://github.com/fnando/browser/blob/master/CHANGELOG.md#300
 Browser::Bot.matchers.delete(Browser::Bot::EmptyUserAgentMatcher)
 
+module PGConnectionBadMatcher
+  def self.===(exception)
+    # Match specifically the statement invalid OR PG::ConnectionBad
+    (exception.is_a?(ActiveRecord::StatementInvalid) && exception.message.include?("PG::ConnectionBad")) ||
+      (defined?(PG::ConnectionBad) && exception.is_a?(PG::ConnectionBad)) ||
+      (exception.class.name == "PG::ConnectionBad")
+  end
+end
+
+# Parsed once per process rather than once per example.
+FIELD_TEST_EXPERIMENTS = begin
+  Psych.load_file("config/field_test.yml").fetch("experiments", {}).freeze
+rescue StandardError
+  {}.freeze
+end
+
+GEMINI_STUB_RESPONSE_BODY = {
+  "embedding" => { "values" => Array.new(768, 0.0) },
+  "candidates" => [{ "content" => { "parts" => [{ "text" => "mocked text" }] } }]
+}.to_json.freeze
+
 RSpec.configure do |config|
+  config.before(:all, type: :task) do
+    Rails.application.load_tasks unless Rake::Task.task_defined?("fastly:update_configs")
+  end
+
+  # Retries spec up to 3 times if there is a PG::ConnectionBad error.
+  config.default_retry_count = 3
+  config.exceptions_to_retry = [PGConnectionBadMatcher]
+
+  # To solve cascading failures across the whole file after a DB connection drop,
+  # we force a reconnection on exception.
+  reconnect_database = proc do |ex|
+    next unless ex.exception && (PGConnectionBadMatcher === ex.exception) # rubocop:disable Style/CaseEquality
+
+    puts "Retrying due to PG::ConnectionBad. Reconnecting to the database."
+    ActiveRecord::Base.connection_pool.disconnect!
+  end
+  config.retry_callback = RSpecRetryPolicy.compose_callbacks(config.retry_callback, reconnect_database)
+
   config.use_transactional_fixtures = true
-  config.fixture_path = Rails.root.join("spec/fixtures")
+  config.fixture_paths = [Rails.root.join("spec/fixtures")]
 
   config.include ActionMailer::TestHelper
   config.include ApplicationHelper
@@ -101,13 +144,16 @@ RSpec.configure do |config|
   config.include Devise::Test::IntegrationHelpers, type: :system
   config.include EmbedsHelpers, type: :liquid_tag
   config.include FactoryBot::Syntax::Methods
+  config.include JevHelpers
   config.include OmniauthHelpers
   config.include RpushHelpers
   config.include SidekiqTestHelpers
 
   config.extend WithModel
 
-  config.after(:each, type: :system) do
+  config.around(:each, type: :system) do |example|
+    example.run
+  ensure
     Warden::Manager._on_request.clear
   end
 
@@ -132,12 +178,30 @@ RSpec.configure do |config|
     allow(Settings::General).to receive_messages(
       algolia_application_id: "on", algolia_search_only_api_key: "on", algolia_api_key: "on",
     )
+    allow(Settings::General).to receive(:algolia_search_enabled?).and_return(true)
+  end
+
+  config.before do
+    # Disable Algolia indexing by default in tests. Specs that need it can tag with :algolia
+    # Only stub if we're not testing the algolia_search_enabled? method itself
+    unless RSpec.current_example.metadata[:algolia] ||
+        RSpec.current_example.description.include?("algolia_search_enabled?")
+      allow(Settings::General).to receive(:algolia_search_enabled?).and_return(false)
+    end
   end
 
   config.before(:suite) do
+    # Ensure ESBuild assets are present for system specs locally
+    system("bin/rails javascript:build") unless ENV["CI"] || ENV["SKIP_JS_BUILD"]
+
+    # Persist the initial random timezone across Knapsack Pro subset batches
+    # so Ruby's Time.zone and headless Chrome's TZ stay synchronized.
+    ENV["ZONEBIE_TZ"] ||= Time.zone.name
+
     # Set the TZ ENV variable with the current random timezone from zonebie
     # which we can then use to properly set the browser time for Capybara specs
     ENV["TZ"] = Time.zone.tzinfo.name
+    Dotenv.save if defined?(Dotenv)
   end
 
   config.before do
@@ -156,7 +220,7 @@ RSpec.configure do |config|
   end
 
   config.around(:each, :flaky) do |ex|
-    ex.run_with_retry retry: 3
+    ex.run_with_retry(**RSpecRetryPolicy::FLAKY_OPTIONS)
   end
 
   config.around(:each, :throttle) do |example|
@@ -167,6 +231,7 @@ RSpec.configure do |config|
 
   config.after do
     Settings::General.clear_cache
+    Settings::AiFunctions.clear_cache
   end
 
   # Only turn on VCR if :vcr is included metadata keys
@@ -189,9 +254,6 @@ RSpec.configure do |config|
   # We want our test suite to behave as though it's enabled by default.  This rspec configuration
   # helps with that.  I envision this to be a placeholder.  But we need something to get the RFC out
   # the door (https://github.com/forem/rfcs/issues/291).
-  config.before do
-    allow(Listing).to receive(:feature_enabled?).and_return(true)
-  end
 
   config.before do
     stub_request(:any, /res.cloudinary.com/).to_rack("dsdsdsds")
@@ -220,6 +282,9 @@ RSpec.configure do |config|
     stub_request(:post, /insights.algolia.io/)
       .to_return(status: 200, body: "", headers: {})
 
+    stub_request(:post, /generativelanguage.googleapis.com/)
+      .to_return(status: 200, body: GEMINI_STUB_RESPONSE_BODY, headers: { "Content-Type" => "application/json" })
+
     stub_request(:any, /robohash.org/)
       .with(headers:
             {
@@ -236,6 +301,12 @@ RSpec.configure do |config|
             }).to_return(status: 200, body: "", headers: {})
     stub_request(:get, %r{assets/\d+(-\w+)?\.png})
       .to_return(status: 200, body: "", headers: {})
+    stub_request(:get, Images::Profile::BACKUP_LINK)
+      .to_return(
+        status: 200,
+        body: Rails.root.join("app/assets/images/1.png").binread,
+        headers: { "Content-Type" => "image/png" },
+      )
 
     allow(Settings::Community).to receive(:community_description).and_return("Some description")
     allow(Settings::UserExperience).to receive(:public).and_return(true)
@@ -245,7 +316,7 @@ RSpec.configure do |config|
     if AbExperiment::CURRENT_FEED_STRATEGY_EXPERIMENT.blank?
       config = { "experiments" =>
                 { "wut" =>
-                 { "start_date" => 30.days.ago,
+                 { "started_at" => 30.days.ago,
                    "variants" => %w[base var_1],
                    "weights" => [50, 50],
                    "goals" => %w[user_creates_comment
@@ -253,21 +324,13 @@ RSpec.configure do |config|
                                  user_views_article_four_days_in_week
                                  user_views_article_four_hours_in_day
                                  user_views_article_nine_days_in_two_week
-                                 user_views_article_twelve_hours_in_five_days
-                                 user_publishes_post
-                                 user_publishes_post_at_least_two_times_within_week
-                                 user_publishes_post_at_least_two_times_within_two_weeks] } },
+                                 user_views_article_twelve_hours_in_five_days] } },
                  "exclude" => { "bots" => true },
                  "cache" => true,
                  "cookies" => false }
 
-      begin
-        # Add the field tests that are currently configured (if any).
-        field_tests = Psych.load_file("config/field_test.yml")
-        config["experiments"].merge!(field_tests.fetch("experiments", {}))
-      rescue StandardError
-        # Accept that we may not have experiments.
-      end
+      # Add the field tests that are currently configured (if any).
+      config["experiments"].merge!(FIELD_TEST_EXPERIMENTS.deep_dup)
       allow(FieldTest).to receive(:config).and_return(config)
     end
   end

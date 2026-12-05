@@ -209,6 +209,26 @@ RSpec.describe "Api::V1::Organizations" do
       end
     end
 
+    it "matches Jbuilder byte-for-byte via ForemNative", :aggregate_failures do
+      organization.update!(name: "Forem <V1> & Co.", summary: "Open source 🚀")
+
+      native_results = []
+      allow(ForemNative).to receive(:serialize_api_organization_json).and_wrap_original do |method, *args|
+        method.call(*args).tap { |res| native_results << res }
+      end
+
+      get api_organization_path(organization.id), headers: headers
+      native_body = response.body
+      native_media_type = response.media_type
+      expect(native_results.length).to eq(1)
+      expect(native_results.first).to be_a(String)
+
+      allow(ForemNative).to receive(:serialize_api_organization_json).and_return(nil)
+      get api_organization_path(organization.id), headers: headers
+      expect(response.media_type).to eq(native_media_type)
+      expect(native_body).to eq(response.body)
+    end
+
     it "returns 404 if the organizations id is not found" do
       get "/api/organizations/0", headers: headers
       expect(response).to have_http_status(:not_found)
@@ -299,6 +319,30 @@ RSpec.describe "Api::V1::Organizations" do
         expect(response_org_users["profile_image"]).to eq(org_user.profile_image_url_for(length: 320))
         expect(response_org_users.key?("email")).to be false
       end
+
+      it "matches Jbuilder byte-for-byte via ForemNative under UTC", :aggregate_failures do
+        org_user.update!(name: "Ada <V1> & Co.", created_at: Time.utc(2026, 1, 5, 8, 30, 0))
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("TZ").and_return("Etc/UTC")
+
+        Time.use_zone("UTC") do
+          native_results = []
+          allow(ForemNative).to receive(:serialize_api_users_json).and_wrap_original do |method, *args|
+            method.call(*args).tap { |res| native_results << res }
+          end
+
+          get api_organization_users_path(id_or_slug), headers: headers
+          native_body = response.body
+          native_media_type = response.media_type
+          expect(native_results.length).to eq(1)
+          expect(native_results.first).to be_a(String)
+
+          allow(ForemNative).to receive(:serialize_api_users_json).and_return(nil)
+          get api_organization_users_path(id_or_slug), headers: headers
+          expect(response.media_type).to eq(native_media_type)
+          expect(native_body).to eq(response.body)
+        end
+      end
     end
 
     context "when looking up by the organization's id" do
@@ -314,66 +358,20 @@ RSpec.describe "Api::V1::Organizations" do
     end
   end
 
-  describe "GET /api/organizations/:username/listings" do
-    let(:org_user) { create(:user, :org_member) }
-    let(:organization) { org_user.organizations.first }
-    let!(:listing) { create(:listing, user: org_user, organization: organization) }
+  describe "GET /api/organizations/:organization_id_or_slug/listings" do
+    let(:organization) { create(:organization) }
 
-    it "returns 404 if the organizations username is not found" do
-      get "/api/organizations/invalid-username/listings", headers: headers
+    it "returns 404 if the organization is not found" do
+      get "/api/organizations/invalid-id-or-username/listings", headers: headers
       expect(response).to have_http_status(:not_found)
     end
 
-    it "returns success for when orgnaization username exists" do
-      create(:listing, user: org_user, organization: organization)
-      get "/api/organizations/#{organization.username}/listings", headers: headers
-      expect(response).to have_http_status(:success)
-    end
+    it "returns an empty array when looking up by the organization's ID or username" do
+      [organization.id, organization.username].each do |identifier|
+        get "/api/organizations/#{identifier}/listings", headers: headers
 
-    it "supports pagination" do
-      create(:listing, user: org_user, organization: organization)
-
-      get api_organization_listings_path(organization.username), params: { page: 1, per_page: 1 }, headers: headers
-      expect(response.parsed_body.length).to eq(1)
-
-      get api_organization_listings_path(organization.username), params: { page: 2, per_page: 1 }, headers: headers
-      expect(response.parsed_body.length).to eq(1)
-
-      get api_organization_listings_path(organization.username), params: { page: 3, per_page: 1 }, headers: headers
-      expect(response.parsed_body.length).to eq(0)
-    end
-
-    it "respects API_PER_PAGE_MAX limit set in ENV variable" do
-      allow(ApplicationConfig).to receive(:[]).and_return(nil)
-      allow(ApplicationConfig).to receive(:[]).with("APP_PROTOCOL").and_return("http://")
-      allow(ApplicationConfig).to receive(:[]).with("API_PER_PAGE_MAX").and_return(2)
-
-      create_list(:listing, 3, user: org_user, organization: organization)
-
-      get api_organization_listings_path(organization.username), params: { per_page: 10 }, headers: headers
-      expect(response.parsed_body.count).to eq(2)
-    end
-
-    it "returns the correct json representation of the organizations listings", :aggregate_failures do
-      get api_organization_listings_path(organization.username), headers: headers
-      response_listing = response.parsed_body.first
-      expect(response_listing["type_of"]).to eq("listing")
-
-      %w[id title slug body_markdown category processed_html published listing_category_id].each do |attr|
-        expect(response_listing[attr]).to eq(listing.public_send(attr))
-      end
-
-      expect(response_listing["tag_list"]).to eq(listing.cached_tag_list)
-      expect(response_listing["tags"]).to match_array(listing.tag_list)
-
-      %w[name username twitter_username github_username].each do |attr|
-        expect(response_listing["user"][attr]).to eq(org_user.public_send(attr))
-      end
-
-      expect(response_listing["organization"]["website_url"]).to eq(org_user.profile.website_url)
-
-      %w[name username slug].each do |attr|
-        expect(response_listing["organization"][attr]).to eq(organization.public_send(attr))
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to eq([])
       end
     end
   end

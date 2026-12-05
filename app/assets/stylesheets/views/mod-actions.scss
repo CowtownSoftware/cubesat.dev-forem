@@ -4,7 +4,7 @@
 
 .mod-actions-menu {
   position: fixed;
-  top: 0;
+  top: 56px;
   right: 0;
   height: 100vh;
   z-index: var(--z-drawer);
@@ -816,5 +816,18 @@
   #page-content-inner {
     margin-bottom: 0;
     height: 100%;
+  }
+}
+
+// Hide moderate link for non-trusted users
+.only-mobile-menu-item.trusted-visible-block {
+  display: none !important;
+}
+
+body.trusted-status-true .only-mobile-menu-item.trusted-visible-block {
+  display: block !important;
+
+  @media (min-width: $breakpoint-s) {
+    display: none !important;
   }
 }

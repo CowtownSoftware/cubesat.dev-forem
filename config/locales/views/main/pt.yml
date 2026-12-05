@@ -1,0 +1,111 @@
+---
+pt:
+  views:
+    main:
+      aria_home: "Página Inicial do %{community}"
+      header:
+        create_account: Criar conta
+        login: Entrar
+        nav:
+          aria_label: Menu de navegação
+        moderation:
+          aria_label: Moderação
+          icon: Moderação
+        manage:
+          aria_label: Gerenciar Subfórum
+          icon: Gerenciar Subfórum
+        notifications:
+          aria_label: Notificações
+          icon: Notificações
+        skip: Pular para o conteúdo
+      modal:
+        create_account:
+          aria_label: Criar nova conta
+          text: Criar conta
+        login:
+          aria_label: Entrar
+          text: Entrar
+      nav:
+        admin: Admin
+        manage_subforem: Gerenciar Subfórum
+        dashboard: Painel
+        placeholder: "..."
+        list: Lista de leitura
+        moderator_center: Centro de Moderação
+        leadership: Curadoria Comunitária
+        other: Outros
+        settings: Configurações
+        account: Conta
+      nav_name:
+        About: Sobre
+        Code of Conduct: Código de Conduta
+        Contact: Contato
+        FAQ: FAQ
+        Home: Página Inicial
+        Listings: Anúncios
+        Podcasts: Podcasts
+        Privacy Policy: Política de Privacidade
+        Reading List: Lista de Leitura
+        Tags: Tags
+        trends: Tendências
+        Terms of use: Termos de Uso
+        Videos: Vídeos
+      side:
+        active_discussions: "Discussões ativas"
+        upcoming_events: "Próximos eventos"
+        events:
+          headings:
+            upcoming_events: "Próximos eventos"
+            live_events: "Eventos ao vivo"
+            live_and_upcoming_events: "Eventos ao vivo e próximos"
+            upcoming_challenges: "Próximos desafios"
+            live_challenges: "Desafios ao vivo"
+            live_and_upcoming_challenges: "Desafios ao vivo e próximos"
+            upcoming_livestreams: "Próximas transmissões ao vivo"
+            live_livestreams: "Transmissões ao vivo"
+            live_and_upcoming_livestreams: "Transmissões ao vivo e próximas"
+            upcoming_takeovers: "Próximos takeovers"
+            live_takeovers: "Takeovers ao vivo"
+            live_and_upcoming_takeovers: "Takeovers ao vivo e próximos"
+            upcoming_meetups: "Próximos meetups"
+            live_meetups: "Meetups ao vivo"
+            live_and_upcoming_meetups: "Meetups ao vivo e próximos"
+            upcoming_conferences: "Próximas conferências"
+            live_conferences: "Conferências ao vivo"
+            live_and_upcoming_conferences: "Conferências ao vivo e próximas"
+          types:
+            challenge: "Desafio"
+            live_stream: "Transmissão ao vivo"
+            takeover: "Takeover"
+            meetup: "Meetup"
+            conference: "Conferência"
+            other: "Evento"
+          live_badge: "AO VIVO"
+          hosted_by: "Organizado por %{name}"
+          watch_full_stream: "Participar da transmissão"
+          view_all: "Ver todos os eventos"
+        listings:
+          heading: Anúncios
+          all: Ver todos
+          new: Criar um Anúncio
+        trend: guias/recursos em tendência
+        recent: consultados recentemente
+      tags:
+        aria_label: Personalizar prioridade das tags
+        follow: Seguir
+        my_tags: Minhas Tags
+        popular_tags: Tags Populares
+      footer:
+        built:
+          text_html: Construído no %{forem}.
+          forem: Forem
+          opensource: código aberto
+          dev: DEV
+        desc_html: "%{community} — %{desc}"
+        logo: Logo do Forem
+        powered:
+          text_html: "%{community} <span title='copyright'>&copy;</span> %{copyright}."
+          rails: Ruby on Rails
+        sidebar_desc_html: "%{community}\n%{desc}"
+      create_post: Criar Post
+      signout: Sair

@@ -7,7 +7,6 @@ RSpec.describe ForemTag do
   let(:comment) do
     create(:comment, commentable: article, user: user, body_markdown: "TheComment")
   end
-  let(:listing) { create(:listing) }
   let(:organization) { create(:organization) }
   let(:parse_context) { { source: article, user: user } }
   let(:podcast) { create(:podcast) }
@@ -38,11 +37,6 @@ RSpec.describe ForemTag do
       expect(described_class.determine_klass(link_url)).to eq(LinkTag)
     end
 
-    it "returns ListingTag if link starts with URL.url/listings/" do
-      listing_url = "#{URL.url}/listings/#{listing.listing_category}/#{listing.slug}"
-
-      expect(described_class.determine_klass(listing_url)).to eq(ListingTag)
-    end
 
     it "returns OrganizationTag if organization profile link" do
       org_url = "#{URL.url}/#{organization.slug}"
@@ -54,6 +48,14 @@ RSpec.describe ForemTag do
       episode_url = "#{URL.url}/#{podcast.slug}/#{podcast_episode.slug}"
 
       expect(described_class.determine_klass(episode_url)).to eq(PodcastTag)
+    end
+
+    it "returns LinkTag rather than PodcastTag for an unpublished podcast" do
+      unpublished_podcast = create(:podcast, published: false)
+      episode = create(:podcast_episode, podcast: unpublished_podcast)
+      episode_url = "#{URL.url}/#{unpublished_podcast.slug}/#{episode.slug}"
+
+      expect(described_class.determine_klass(episode_url)).to eq(LinkTag)
     end
 
     it "returns TagTag if link starts with URL.url/t/" do

@@ -1,23 +1,25 @@
 <% title t("views.dashboard.heading") %>
-<main id="main-content" class="crayons-layout crayons-layout--header-inside crayons-layout--2-cols">
-  <header class="crayons-page-header block">
-    <h1 class="crayons-title"><%= t("views.dashboard.heading") %></h1>
-    <%= render "actions_mobile" %>
-    <%= render "analytics" %>
-  </header>
-
-  <div class="crayons-layout__sidebar-left">
-    <%= render "actions" %>
-  </div>
-
+<main id="main-content" class="crayons-layout crayons-layout--header-inside crayons-layout--2-cols mb-10">
+  <%= render("header_and_action", page_title: t("views.dashboard.heading")) %>
+  
   <div class="crayons-layout__content">
     <div class="flex items-center justify-between mt-3">
       <h2 class="hidden m:block crayons-subtitle-2"><%= t("views.dashboard.posts.heading") %></h2>
 
       <div class="flex flex-wrap px-3 gap-2">
         <% if params[:which] != "organization" %>
-          <% if @articles.any?(&:archived) %>
-            <%= link_to t("views.dashboard.posts.archived"), "javascript:;", id: "toggleArchivedLink", class: "crayons-btn crayons-btn--outlined whitespace-nowrap" %>
+          <% base_dashboard_params = { sort: params[:sort], filter: params[:filter] }.compact %>
+          <% if params[:state] == "status" %>
+            <%= link_to t("views.dashboard.posts.full"), dashboard_path(base_dashboard_params), class: "crayons-btn crayons-btn--outlined whitespace-nowrap" %>
+          <% else %>
+            <%= link_to t("views.dashboard.posts.statuses"), dashboard_path(base_dashboard_params.merge(state: "status")), class: "crayons-btn crayons-btn--outlined whitespace-nowrap" %>
+          <% end %>
+          <% if @show_archived || @has_archived_articles %>
+            <% if @show_archived %>
+              <%= link_to t("views.dashboard.posts.hide_archived"), dashboard_path(base_dashboard_params.except(:filter)), class: "crayons-btn crayons-btn--outlined whitespace-nowrap" %>
+            <% else %>
+              <%= link_to t("views.dashboard.posts.archived"), dashboard_path(base_dashboard_params.merge(filter: "archived")), class: "crayons-btn crayons-btn--outlined whitespace-nowrap" %>
+            <% end %>
           <% end %>
           <% if @articles.any? %>
             <%= select_tag "dashboard_sort", options_for_select(sort_options, params[:sort]), "aria-label": t("views.dashboard.posts.option.aria_label"), class: "crayons-select w-auto" %>
@@ -38,9 +40,11 @@
     <% if @articles.any? %>
       <%= javascript_include_tag "dashboardDropdowns", defer: true %>
       <div class="crayons-card mb-6 mt-3">
+        <% org_users_cache = {} %>
         <% @articles.each do |article| %>
           <% if params[:which] == "organization" %>
-            <%= render "dashboard_article_row", article: article, organization: article.organization, org_admin: true, manage_view: false, article_series: article.collection.present? %>
+            <% org_users = (org_users_cache[article.organization_id] ||= article.organization.users.pluck(:name, :id)) %>
+            <%= render "dashboard_article_row", article: article, organization: article.organization, org_admin: true, manage_view: false, article_series: article.collection.present?, org_users: org_users %>
           <% else %>
             <%= render "dashboard_article_row", article: article, organization: nil, org_admin: false, manage_view: false %>
           <% end %>
@@ -52,15 +56,15 @@
       </div>
 
     <% else %>
-      <div class="p-6 m:p-9 crayons-card crayons-card--secondary align-center fs-l h-100 flex items-center justify-center flex-1">
+      <div class="p-6 m:p-9 crayons-card crayons-card--secondary align-center fs-l h-100 flex items-center justify-center flex-1 mt-4">
         <div>
-          <% if Settings::General.mascot_image_url.present? %>
-            <% image_url = Images::Optimizer.call(Settings::General.mascot_image_url, width: 300, crop: "crop") %>
-            <%= image_tag(image_url, class: "sloan mb-7", alt: "Mascot image") %>
-          <% end %>
-          <p class="mb-6"><%= t("views.dashboard.posts.empty.desc") %></p>
-          <% if policy(Article).create? %>
-            <p><a href="/new" class="crayons-btn crayons-btn--l"><%= t("views.dashboard.posts.empty.new") %></a></p>
+          <% if params[:state] == "status" %>
+            <p class="mb-6"><%= t("views.dashboard.posts.empty.status_desc") %></p>
+          <% else %>
+            <p class="mb-6"><%= t("views.dashboard.posts.empty.desc") %></p>
+            <% if !current_user.actively_spam_or_suspended? && policy(Article).create? %>
+              <p><a href="/new" class="crayons-btn crayons-btn--l"><%= t("views.dashboard.posts.empty.new") %></a></p>
+            <% end %>
           <% end %>
         </div>
       </div>
@@ -68,4 +72,4 @@
   </div>
 </main>
 
-<%= javascript_include_tag "archivedPostFilters", "dashboards/convertCoauthorIdsToUsernameInputs", defer: true %>
+<%= javascript_include_tag "dashboards/convertCoauthorIdsToUsernameInputs", defer: true %>

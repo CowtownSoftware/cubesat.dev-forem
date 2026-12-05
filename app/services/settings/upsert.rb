@@ -13,6 +13,7 @@ module Settings
       @settings = settings
       @settings_class = settings_class
       @errors = []
+      @subforem_id = RequestStore.store[:subforem_id]
     end
 
     def call
@@ -26,18 +27,24 @@ module Settings
 
     def upsert_settings
       @settings.each do |key, value|
-        if value.is_a?(Array) && value.any?
-          settings_class.public_send("#{key}=", value.compact_blank)
-        elsif value.respond_to?(:to_h) && value.present?
-          settings_class.public_send("#{key}=", value.to_h)
-        elsif value.present?
-          settings_class.public_send("#{key}=", value.strip)
-        elsif value.blank?
-          settings_class.public_send("#{key}=", nil)
-        end
+        settings_class.public_send(:"set_#{key}", normalized_value(key, value), subforem_id: @subforem_id)
       rescue ActiveRecord::RecordInvalid => e
         @errors << e.message
         next
+      end
+    end
+
+    private
+
+    def normalized_value(key, value)
+      if value.is_a?(Array)
+        value.compact_blank
+      elsif value.respond_to?(:to_h) && value.present?
+        value.to_h
+      elsif value.present?
+        value.strip
+      elsif settings_class.get_setting(key)[:type] == :array
+        []
       end
     end
   end

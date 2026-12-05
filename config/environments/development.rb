@@ -4,9 +4,13 @@ require "active_support/core_ext/integer/time"
 Rails.application.configure do
   # Settings specified here will take precedence over those in config/application.rb.
 
+  # Use the same development secret key base as was in secrets.yml
+  config.secret_key_base = ENV.fetch("SECRET_KEY_BASE", "a60edc976c913b19fd9fc8118936fbe1df2b07f4eecc5ad32f975e33cd4ea36b150c1ce933b681b90874a46568041629003dcbfc07238f7dca91741bcd1ec870")
+
+
   # In the development environment your application's code is reloaded any time
   # it changes. This slows down response time but is perfect for development
-  config.cache_classes = false
+  config.enable_reloading = true
 
   # Do not eager load code on boot.
   config.eager_load = false
@@ -17,7 +21,19 @@ Rails.application.configure do
   # Enable server timing
   config.server_timing = true
 
-  config.cache_store = :redis_cache_store, { url: ENV.fetch("REDIS_URL", nil), expires_in: 1.hour.to_i }
+  # Use a dedicated Redis DB for cache in development to avoid cross-talk with other services
+  dev_cache_url = ENV.fetch("REDIS_URL", nil)
+  if dev_cache_url
+    begin
+      require "uri"
+      uri = URI.parse(dev_cache_url)
+      uri.path = "/2" if uri.path.nil? || uri.path == "" || uri.path == "/"
+      dev_cache_url = uri.to_s
+    rescue URI::InvalidURIError
+      # leave as-is
+    end
+  end
+  config.cache_store = :redis_cache_store, { url: dev_cache_url, expires_in: 1.hour.to_i }
 
   # Enable/disable caching. By default caching is disabled.
   # Run rails dev:cache to toggle caching.
@@ -54,10 +70,7 @@ Rails.application.configure do
   # Highlight code that triggered database queries in logs.
   config.active_record.verbose_query_logs = true
 
-  # Allows setting a warning threshold for query result size.
-  # If the number of records returned by a query exceeds the threshold, a warning is logged.
-  # This can be used to identify queries which might be causing a memory bloat.
-  config.active_record.warn_on_records_fetched_greater_than = 1500
+
 
   # Debug mode disables concatenation and preprocessing of assets.
   # This option may cause significant delays in view rendering with a large
@@ -94,7 +107,9 @@ Rails.application.configure do
   config.hosts << "www.example.com"
   config.hosts << /[a-zA-Z0-9\-]+\.preview\.app\.github\.dev\z/
 
-  config.app_domain = ENV.fetch("APP_DOMAIN", "localhost:3000")
+  config.hosts << /.+\.lvh\.me/
+
+  config.app_domain = ENV.fetch("APP_DOMAIN", "localhost:#{ENV.fetch('PORT', '3000')}")
 
   config.action_mailer.delivery_method = :smtp
   config.action_mailer.perform_deliveries = true
@@ -108,7 +123,11 @@ Rails.application.configure do
     domain: ENV["SMTP_DOMAIN"].presence || config.app_domain
   }
 
-  config.action_mailer.preview_path = Rails.root.join("spec/mailers/previews")
+  if config.action_mailer.respond_to?(:preview_paths)
+    config.action_mailer.preview_paths << Rails.root.join("spec/mailers/previews")
+  else
+    config.action_mailer.preview_path = Rails.root.join("spec/mailers/previews")
+  end
 
   config.public_file_server.enabled = true
 
@@ -127,6 +146,8 @@ Rails.application.configure do
     logger.formatter = config.log_formatter
     config.logger    = ActiveSupport::TaggedLogging.new(logger)
   end
+
+  config.logger = ActiveSupport::Logger.new("log/development.log", 1, 3.megabytes)
 
   config.after_initialize do
     # See <https://github.com/flyerhzm/bullet#configuration> for other Bullet config options

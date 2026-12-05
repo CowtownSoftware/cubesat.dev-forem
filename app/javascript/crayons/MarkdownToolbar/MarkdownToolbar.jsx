@@ -6,7 +6,7 @@ import {
   getNewTextAreaValueWithEdits,
 } from './markdownSyntaxFormatters';
 import OverflowIcon from '@images/overflow-vertical.svg';
-import { ButtonNew as Button } from '@crayons';
+import { ButtonNew as Button } from '@crayons/Buttons';
 import { useKeyboardShortcuts } from '@components/useKeyboardShortcuts';
 import { BREAKPOINTS, useMediaQuery } from '@components/useMediaQuery';
 import { getSelectionData } from '@utilities/textAreaUtils';
@@ -77,6 +77,7 @@ const getPreviousMatchingSibling = (element, selector) => {
  */
 export const MarkdownToolbar = ({
   textAreaId,
+  additionalPrimaryToolbarElements = [],
   additionalSecondaryToolbarElements = [],
 }) => {
   const textAreaRef = useRef(null);
@@ -85,12 +86,22 @@ export const MarkdownToolbar = ({
   const [storedCursorPosition, setStoredCursorPosition] = useState({});
   const smallScreen = useMediaQuery(`(max-width: ${BREAKPOINTS.Medium - 1}px)`);
   const largeScreen = useMediaQuery(
-    `(min-width: ${BREAKPOINTS.Large}px) and (max-width: ${
+    `(min-width: ${BREAKPOINTS.Medium}px) and (max-width: ${
       BREAKPOINTS.ExtraLarge - 1
     }px)`,
   );
 
   const overflowMenuRows = smallScreen ? 2 : 1;
+
+  // Enhance any additional primary toolbar elements with appropriate roles & listeners
+  const additionalPrimaryItems = additionalPrimaryToolbarElements.map(
+    (PrimaryItem) =>
+      cloneElement(PrimaryItem, {
+        className: 'toolbar-btn mr-1',
+        tabindex: '-1',
+        onKeyUp: (e) => handleToolbarButtonKeyPress(e, 'toolbar-btn'),
+      }),
+  );
 
   // Enhance any additional toolbar elements with the appropriate roles & listeners
   const additionalSecondaryItems = additionalSecondaryToolbarElements.map(
@@ -398,6 +409,10 @@ export const MarkdownToolbar = ({
       })}
 
       <ImageUploader
+        // Always use the v2 icon-button uploader. The toolbar is shared across
+        // v1 and v2, and its buttonProps/cursor-aware insertion flow only works
+        // with the v2 uploader (V1EditorImageUpload ignores buttonProps, which
+        // breaks cursor tracking, roving tabindex, and toolbar layout).
         editorVersion="v2"
         onImageUploadStart={handleImageUploadStarted}
         onImageUploadSuccess={handleImageUploadEnd}
@@ -418,6 +433,8 @@ export const MarkdownToolbar = ({
           tabindex: '-1',
         }}
       />
+
+      {additionalPrimaryItems}
 
       <Button
         id="overflow-menu-button"

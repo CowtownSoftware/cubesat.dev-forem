@@ -1,0 +1,32 @@
+# cubesat.dev fork: strings for ContentAccess. See FORK.md.
+en:
+  admin:
+    content_access_rules:
+      bad_level: Unknown access level.
+      created: Saved. Posts update in the background.
+      default_updated: Default saved. Posts update in the background.
+      deleted: Rule removed. Posts update in the background.
+      not_found: No tag, member or organization matches that name.
+      updated: Saved. Posts update in the background.
+    tags:
+      content_access:
+        updated: "Posting rules saved for #%{tag}."
+      contributors:
+        added: "@%{username} can now post with #%{tag}."
+        removed: "@%{username} removed from #%{tag}."
+  models:
+    article:
+      content_access:
+        restricted_tag: "Only approved authors can post with #%{tag}."
+  views:
+    content_access:
+      join_prompt: Create a free account or sign in to keep reading.
+      levels:
+        members: Members
+        public: Public
+        subscribers: Subscribers
+      members_only: The rest of this post is for %{community} members.
+      read_more: Read the full post on %{community}
+      sign_in: Sign in
+      sign_up: Create account
+      subscribers_only: This post is for subscribers.

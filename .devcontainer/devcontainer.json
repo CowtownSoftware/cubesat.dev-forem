@@ -2,7 +2,10 @@
   "name": "Forem DEVcontainer",
   "dockerComposeFile": "../docker-compose.yml",
   "service": "devcontainer",
-  "runServices": ["postgres", "redis"],
+  "runServices": [
+    "postgres",
+    "redis"
+  ],
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "remoteEnv": {
     "LOCAL_WORKSPACE_FOLDER": "${localWorkspaceFolder}",
@@ -14,6 +17,8 @@
       "enableNonRootDocker": "false",
       "moby": "true"
     },
+    // Installs sshd for `gh codespace ssh/cp/logs` without starting it; see the feature's install.sh.
+    "./features/sshd-on-demand": {},
     "ghcr.io/devcontainers/features/common-utils:2": {
       "installZsh": "true",
       "configureZshAsDefaultShell": "true"
@@ -28,7 +33,7 @@
       "onAutoForward": "silent"
     }
   },
-  "updateContentCommand": "bin/setup && bin/rails db:test:prepare RAILS_ENV=test",
+  "privileged": true,
   "postCreateCommand": ".devcontainer/postCreateCommand-init.sh",
   "postAttachCommand": ".devcontainer/postAttachCommand-init.sh",
   "customizations": {

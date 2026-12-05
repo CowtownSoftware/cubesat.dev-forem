@@ -1,0 +1,189 @@
+---
+pt:
+  api_secrets_controller:
+    generated: 'Sua chave de API foi gerada: %{secret}'
+    revoked: Sua chave de API foi revogada.
+  application_controller:
+    bad_request: 'Erro: Solicitação inválida'
+    invalid_authenticity_token: 'Erro: token de autenticidade inválido'
+    not_authorized: 'Erro: não autorizado'
+    please_sign_in: Por favor, faça login
+  articles_controller:
+    deleted: Artigo foi excluído com sucesso.
+  co_author_invitations_controller:
+    not_updated: Não foi possível atualizar este convite de coautoria. Ele pode já ter sido respondido ou retirado.
+  comments_controller:
+    create:
+      success: criado
+      failure: comentário já existe
+      authorization_error: Seus privilégios foram suspensos.
+    delete:
+      error: Algo deu errado; Comentário NÃO foi excluído.
+      notice: Comentário foi excluído com sucesso.
+    markdown: 'Houve um erro no seu markdown: %{error}'
+    markdown_html: "<p>😔 Houve um erro no seu markdown</p><hr><p>%{error}</p>"
+    moderated: Não permitido devido a ação de moderação
+  confirmations_controller:
+    email_sent: E-mail enviado! Entre em contato com o suporte em %{email} se você estiver tendo problemas para receber suas instruções de confirmação.
+  credits_controller:
+    done:
+      one: "%{count} novo crédito comprado!"
+      other: "%{count} novos créditos comprados!"
+  devices_controller:
+    not_found: Não encontrado
+  discussion_locks_controller:
+    locked: Discussão foi bloqueada com sucesso!
+    unlocked: Discussão foi desbloqueada com sucesso!
+  email_subscriptions_controller:
+    badge_notifications: notificações de badges
+    comment_notifications: notificações de comentários
+    digest_emails: "e-mails de resumo do %{community}"
+    follower_notifications: notificações de seguidores
+    mention_notifications: notificações de menções
+    this_list: esta lista
+    unread_notifications: notificações não lidas
+    newsletter: newsletter
+  favorites_controller:
+    create:
+      already_favorited: Isto já foi escolhido como joia.
+      no_allowance: Você esgotou sua cota de joias.
+      cannot_favorite: Não foi possível escolher isto como joia.
+  feeds:
+    sources:
+      created: Sua fonte de feed foi adicionada e uma importação foi iniciada.
+      updated: Sua fonte de feed foi atualizada.
+      deleted: Sua fonte de feed foi removida.
+    validate_url:
+      bot_protection: "Não foi possível recuperar a URL do feed — ela pode estar protegida por detecção de bots ou temporariamente indisponível"
+      not_found: "Não foi possível recuperar a URL do feed — o servidor retornou um 404 (Não Encontrado)"
+      server_error: "Não foi possível recuperar a URL do feed — o servidor retornou um 500 (Erro Interno do Servidor)"
+      status_error: "Não foi possível recuperar a URL do feed — o servidor retornou o código de status %{code}"
+      network_error: "Não foi possível alcançar a URL do feed — verifique a URL ou sua conexão de rede"
+    xml_imports:
+      success: "%{count} artigo(s) importado(s) do XML colado."
+      blank: "O conteúdo XML não pode estar em branco."
+      too_large: "O conteúdo XML é muito grande (máx. 500 KB)."
+      too_many_entries: "O feed contém muitas entradas (máx. %{max}). Importe em lotes menores ou adicione como fonte de feed."
+      no_entries: "O feed não contém entradas para importar."
+      none_imported: "Nenhum artigo novo foi importado (os itens já podem existir ou não são válidos)."
+      invalid_xml: "Não foi possível analisar o XML — certifique-se de que é um feed RSS ou Atom válido."
+  feedback_messages_controller:
+    error_fill: "Certifique-se de que os formulários estão preenchidos. 🤖 Outros erros possíveis: %{errors}"
+    n_a: N/A
+    submitted: Seu relatório foi enviado
+  flag_appeals:
+    submitted_success: Seu recurso foi enviado para análise. Obrigado!
+    already_pending: Você já tem um recurso aberto pendente de análise para este item.
+  follows_controller:
+    already_followed: já seguido
+    daily_limit: Limite diário de seguidores de conta atingido!
+    followed: seguido
+    unfollowed: não seguido
+  github_repos_controller:
+    repo_not_found: Repositório GitHub não encontrado
+    github_unauthorized: 'GitHub não autorizado: %{e_message}'
+  ai_image_generations_controller:
+    prompt_required: Prompt de imagem é obrigatório
+    generation_failed: Falha ao gerar imagem. Por favor, tente novamente.
+    generation_refused: Não é possível gerar uma imagem a partir deste prompt. Tente descrevê-lo de outra forma.
+    timeout: A geração da imagem expirou. Por favor, tente novamente.
+    unexpected_error: Ocorreu um erro inesperado ao gerar a imagem.
+  image_uploads_controller:
+    server_error: Ocorreu um erro no servidor!
+  listings_controller:
+    deleted: Anúncio foi excluído com sucesso.
+    no_credit: Créditos disponíveis insuficientes
+  omniauth_callbacks_controller:
+    account_switch_title: "Confirmar troca de conta"
+    account_switch_body_html: "Você está conectado com outra conta. Continuar como %{username}? Isso encerrará sua sessão atual e conectará você a essa conta."
+    account_switch_confirm: "Confirmar troca"
+    account_switch_cancel: "Cancelar"
+    account_switch_expired: "Esta tentativa de login expirou. Tente entrar novamente."
+    log_in_error: 'Erro de login: %{e}'
+    username_taken: nome de usuário já foi usado
+  organization_invitations_controller:
+    accepted: Você entrou em %{organization_name}.
+    declined: Você recusou o convite para participar de %{organization_name}.
+  organizations_controller:
+    secret_updated: Seu segredo da organização foi atualizado
+    deletion_scheduled: 'Sua organização: "%{organization_name}" exclusão está agendada. Você será notificado quando for excluída.'
+    not_deleted: Sua organização não foi excluída; você deve ser um administrador, o único membro da organização, e não ter artigos conectados à organização.
+    created: Sua organização foi criada com sucesso e você é um administrador.
+    updated: Sua organização foi atualizada com sucesso.
+    page_save_error: "A página não pôde ser salva: %{message}"
+    invite:
+      user_not_found: Usuário com nome de usuário "%{username}" não encontrado.
+      already_member: Este usuário já é membro da organização.
+      already_pending: Este usuário já tem um convite pendente.
+      success: "%{username} foi convidado com sucesso para a organização."
+      added_success: "%{username} foi adicionado com sucesso à organização."
+      rate_limit_exceeded: Você atingiu o limite diário de convites de %{limit} convites por dia. Por favor, tente novamente amanhã.
+      max_outstanding_exceeded: Você atingiu o limite máximo de convites pendentes de %{limit}. Por favor, aguarde alguns convites serem aceitos ou cancelados antes de enviar mais.
+    confirm_invitation:
+      invalid_token: Token de convite inválido ou expirado.
+      already_confirmed: Este convite já foi confirmado.
+      wrong_user: Você deve estar conectado como o usuário convidado para confirmar este convite.
+      sign_in_required: Por favor, faça login para confirmar sua associação à organização.
+      success: "Você se juntou a %{organization_name} com sucesso!"
+  lead_submissions:
+    inactive_form: Este formulário de leads não está mais aceitando submissões.
+    not_found: Formulário de leads não encontrado.
+    already_submitted: Você já enviou este formulário.
+    name_and_email_required: Nome e e-mail são obrigatórios.
+  podcasts_controller:
+    podcast_suggested: Podcast sugerido
+  profiles_controller:
+    updated: Seu perfil foi atualizado
+  rating_votes_controller:
+    not_upserted_successfully: Não inserido com sucesso
+  registrations_controller:
+    error:
+      captcha: Você deve concluir a verificação CAPTCHA.
+      recaptcha: Você deve completar o recaptcha ✅
+      domain: não está incluído nos domínios permitidos.
+  response_templates_controller:
+    response_template_error: 'Erro no modelo de resposta: %{errors}'
+    created: Seu modelo de resposta "%{title}" foi criado.
+    deleted: Seu modelo de resposta "%{title}" foi excluído.
+    updated: Seu modelo de resposta "%{title}" foi atualizado.
+  social_previews_controller:
+    fonts: Roboto|Roboto+Condensed
+  stories:
+    pinned_articles_controller:
+      not_found: não encontrado
+  stories_controller:
+    404_bio_not_found: 404 bio não encontrada
+    searching: "...pesquisando"
+  stripe_active_cards_controller:
+    cannot_remove: Não é possível remover o cartão se você tem uma assinatura ativa. Por favor, cancele sua assinatura primeiro.
+    cannot_update: Houve um problema ao atualizar suas informações de cobrança.
+    updated: Suas informações de cobrança foram atualizadas
+    removed: Seu cartão foi removido com sucesso.
+  tag_adjustments_controller:
+    failure: 'Falha: %{errors}'
+    destroyed: Ajuste de tag destruído
+  tags_controller:
+    tag_successfully_updated: "Tag atualizada com sucesso! 👍 "
+  users_controller:
+    removed_admin: "%{name} não é mais um administrador."
+    removed_member: "%{name} não faz mais parte da sua organização."
+    added_admin: "%{name} agora é um administrador."
+    provide_email: Por favor, forneça um e-mail para excluir sua conta.
+    provide_email_delete: Por favor, forneça um e-mail para excluir sua conta
+    send_export: " A exportação será enviada por e-mail em breve."
+    invalid_secret: O segredo da organização fornecido era inválido.
+    username_blank: Nome de usuário não pode ficar em branco
+    deletion_in_progress: Você já solicitou a exclusão da conta. Por favor, verifique seu e-mail para mais instruções.
+    joined_org: Você entrou na organização %{organization_name}.
+    left_org: Você saiu da sua organização.
+    deletion_requested: Você solicitou a exclusão da conta. Por favor, verifique seu e-mail para mais instruções.
+    log_in_to_delete: Você deve estar logado para prosseguir com a exclusão da conta.
+    deletion_scheduled: A exclusão da sua conta está agendada. Você será notificado quando for excluída.
+    removed_identity: Sua conta %{provider} foi removida com sucesso.
+    updated_config: Sua configuração foi atualizada. Atualize para ver todas as mudanças.
+    updated_profile: Seu perfil foi atualizado com sucesso.
+    token_expired: Seu token expirou, por favor solicite um novo. Tokens duram apenas 12 horas após a exclusão da conta ser iniciada.
+    notifications_settings_updated: Suas configurações de notificação foram atualizadas.
+  video_states_controller:
+    related_article_not_found: Artigo relacionado não encontrado
+    video_state_updated: Estado do vídeo atualizado

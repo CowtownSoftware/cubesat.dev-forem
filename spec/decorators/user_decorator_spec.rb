@@ -72,12 +72,33 @@ RSpec.describe UserDecorator, type: :decorator do
     end
   end
 
+  describe "#assigned_color" do
+    it "maps each user id onto the same ten-color palette as before" do
+      legacy_palette = [
+        { bg: "#19063A", text: "#dce9f3" }, { bg: "#0D4D4B", text: "#fdf9f3" },
+        { bg: "#010C1F", text: "#aebcd5" }, { bg: "#d7dee2", text: "#022235" },
+        { bg: "#161616", text: "#66e2d5" }, { bg: "#1c0bba", text: "#c9d2dd" },
+        { bg: "#093656", text: "#ffffff" }, { bg: "#61122f", text: "#ffffff" },
+        { bg: "#2e0338", text: "#ffffff" }, { bg: "#080E3B", text: "#ffffff" }
+      ]
+
+      (0..25).each do |id|
+        expect(build(:user, id: id).decorate.assigned_color).to eq(legacy_palette[id % 10])
+      end
+    end
+
+    it "falls back to a palette color for users without an id" do
+      expect(described_class::ASSIGNED_COLORS).to include(build(:user, id: nil).decorate.assigned_color)
+    end
+  end
+
   describe "#config_body_class" do
     it "creates proper body class with defaults" do
       expected_result = %W[
         light-theme sans-serif-article-body
         mod-status-#{user.admin? || !user.moderator_for_tags.empty?}
-        trusted-status-#{user.trusted?} #{user.setting.config_navbar}-header
+        trusted-status-#{user.trusted?} community-leader-status-#{user.community_leader?}
+        #{user.setting.config_navbar}-header
       ].join(" ")
       expect(user.decorate.config_body_class).to eq(expected_result)
     end
@@ -87,7 +108,8 @@ RSpec.describe UserDecorator, type: :decorator do
       expected_result = %W[
         light-theme sans-serif-article-body
         mod-status-#{user.admin? || !user.moderator_for_tags.empty?}
-        trusted-status-#{user.trusted?} #{user.setting.config_navbar}-header
+        trusted-status-#{user.trusted?} community-leader-status-#{user.community_leader?}
+        #{user.setting.config_navbar}-header
         user-role--tag_moderator
       ].join(" ")
       expect(user.decorate.config_body_class).to eq(expected_result)
@@ -98,7 +120,8 @@ RSpec.describe UserDecorator, type: :decorator do
       expected_result = %W[
         light-theme sans-serif-article-body
         mod-status-#{user.admin? || !user.moderator_for_tags.empty?}
-        trusted-status-#{user.trusted?} #{user.setting.config_navbar}-header
+        trusted-status-#{user.trusted?} community-leader-status-#{user.community_leader?}
+        #{user.setting.config_navbar}-header
       ].join(" ")
       expect(user.decorate.config_body_class).to eq(expected_result)
     end
@@ -108,10 +131,23 @@ RSpec.describe UserDecorator, type: :decorator do
       expected_result = %W[
         dark-theme sans-serif-article-body
         mod-status-#{user.admin? || !user.moderator_for_tags.empty?}
-        trusted-status-#{user.trusted?} #{user.setting.config_navbar}-header
+        trusted-status-#{user.trusted?} community-leader-status-#{user.community_leader?}
+        #{user.setting.config_navbar}-header
         ten-x-hacker-theme
       ].join(" ")
       expect(user.decorate.config_body_class).to eq(expected_result)
+    end
+
+    it "creates proper body class with system theme" do
+      user.setting.config_theme = "system_theme"
+      expected_result = %W[
+        system-theme sans-serif-article-body
+        mod-status-#{user.admin? || !user.moderator_for_tags.empty?}
+        trusted-status-#{user.trusted?} community-leader-status-#{user.community_leader?}
+        #{user.setting.config_navbar}-header
+      ].join(" ")
+      expect(user.decorate.config_body_class).to eq(expected_result)
+      expect(user.decorate.config_body_class).not_to include("ten-x-hacker-theme")
     end
 
     it "works with static navbar" do
@@ -119,7 +155,8 @@ RSpec.describe UserDecorator, type: :decorator do
       expected_result = %W[
         light-theme sans-serif-article-body
         mod-status-#{user.admin? || !user.moderator_for_tags.empty?}
-        trusted-status-#{user.trusted?} static-header
+        trusted-status-#{user.trusted?} community-leader-status-#{user.community_leader?}
+        static-header
       ].join(" ")
       expect(user.decorate.config_body_class).to eq(expected_result)
     end
@@ -132,7 +169,7 @@ RSpec.describe UserDecorator, type: :decorator do
 
         expected_result = %w[
           light-theme sans-serif-article-body mod-status-false
-          trusted-status-true default-header user-role--trusted
+          trusted-status-true community-leader-status-false default-header user-role--trusted
         ].join(" ")
         expect(user.decorate.config_body_class).to eq(expected_result)
       end
@@ -159,4 +196,105 @@ RSpec.describe UserDecorator, type: :decorator do
       expect(Settings::RateLimit).to have_received(:user_considered_new?).with(user: decorated_user)
     end
   end
+
+  # START: Added tests for ordered_subforems
+  describe "#ordered_subforems" do
+    let(:decorated_user) { user.decorate }
+    let(:activity_store) { instance_double("UserActivity") }
+
+    # Create some subforems to work with
+    let!(:sf1) { create(:subforem) }
+    let!(:sf2) { create(:subforem) }
+    let!(:sf3) { create(:subforem) }
+    let!(:sf4) { create(:subforem) }
+    let!(:sf5) { create(:subforem) }
+
+    before do
+      # Mock the user_activity call to return our test double
+      allow(decorated_user).to receive(:user_activity).and_return(activity_store)
+      
+      # Mock the class method to get all discoverable subforems
+      all_ids = [sf1.id, sf2.id, sf3.id, sf4.id, sf5.id]
+      allow(Subforem).to receive(:cached_discoverable_ids).and_return(all_ids)
+    end
+
+    context "when user has recent and followed activity" do
+      it "returns a properly weighted and sorted list of subforem IDs" do
+        # sf1 score: 2 (recent) + 10 (followed) = 12
+        # sf3 score: 1 (recent) = 1
+        # sf2 score: 10 (followed) = 10
+        # Expected user order: sf1, sf2, sf3
+        # Expected final order: sf1, sf2, sf3, sf4, sf5
+        allow(activity_store).to receive(:recent_subforems).and_return([sf1.id, sf1.id, sf3.id])
+        allow(activity_store).to receive(:alltime_subforems).and_return([sf1.id, sf2.id])
+        
+        expected_order = [sf1.id, sf2.id, sf3.id, sf4.id, sf5.id]
+        expect(decorated_user.ordered_subforems).to eq(expected_order)
+      end
+    end
+
+    context "when user has only recent activity" do
+      it "sorts by recent activity and appends the rest" do
+        # sf2 score: 2
+        # sf1 score: 1
+        # Expected user order: sf2, sf1
+        # Expected final order: sf2, sf1, sf3, sf4, sf5
+        allow(activity_store).to receive(:recent_subforems).and_return([sf2.id, sf1.id, sf2.id])
+        allow(activity_store).to receive(:alltime_subforems).and_return([])
+
+        expected_order = [sf2.id, sf1.id, sf3.id, sf4.id, sf5.id]
+        expect(decorated_user.ordered_subforems).to eq(expected_order)
+      end
+    end
+
+    context "when user has no activity" do
+      it "returns the default list of discoverable subforems" do
+        allow(activity_store).to receive(:recent_subforems).and_return([])
+        allow(activity_store).to receive(:alltime_subforems).and_return([])
+
+        expected_order = [sf1.id, sf2.id, sf3.id, sf4.id, sf5.id]
+        expect(decorated_user.ordered_subforems).to eq(expected_order)
+      end
+    end
+    
+    context "when activity store returns nil values" do
+      it "compacts the arrays and calculates scores correctly" do
+        # sf1 score: 1 (recent) + 10 (followed) = 11
+        # sf2 score: 10 (followed) = 10
+        # Expected user order: sf1, sf2
+        # Expected final order: sf1, sf2, sf3, sf4, sf5
+        allow(activity_store).to receive(:recent_subforems).and_return([sf1.id, nil])
+        allow(activity_store).to receive(:alltime_subforems).and_return([sf2.id, nil, sf1.id])
+
+        expected_order = [sf1.id, sf2.id, sf3.id, sf4.id, sf5.id]
+        expect(decorated_user.ordered_subforems).to eq(expected_order)
+      end
+    end
+
+    context "when there is no activity store" do
+      it "returns an empty array" do
+        allow(decorated_user).to receive(:user_activity).and_return(nil)
+        expect(decorated_user.ordered_subforems).to eq([])
+      end
+    end
+
+    context "when Subforem.disabled_by_env? is true" do
+      it "returns an empty array without loading user_activity" do
+        allow(Subforem).to receive(:disabled_by_env?).and_return(true)
+
+        expect(decorated_user.ordered_subforems).to eq([])
+        expect(decorated_user).not_to have_received(:user_activity)
+      end
+    end
+
+    context "when no discoverable subforems exist" do
+      it "returns an empty array without loading user_activity" do
+        allow(Subforem).to receive(:cached_discoverable_ids).and_return([])
+
+        expect(decorated_user.ordered_subforems).to eq([])
+        expect(decorated_user).not_to have_received(:user_activity)
+      end
+    end
+  end
+  # END: Added tests
 end

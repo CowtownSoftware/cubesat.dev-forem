@@ -8,6 +8,49 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
     described_class.new(raw_markdown).finalize
   end
 
+  it "renders complex markdown content without Liquid syntax errors" do
+    markdown_content = <<~MARKDOWN
+      GitHub Copilot, the AI-powered coding assistant, has recently introduced [Copilot Extensions](https://github.com/features/copilot/extensions) to enhance its ecosystem. This feature, now in [public beta](https://github.blog/news-insights/product-news/enhancing-the-github-copilot-ecosystem-with-copilot-extensions-now-in-public-beta/), allows developers to create custom extensions that integrate with Copilot. In this blog post, we'll walk through the process of creating your first GitHub Copilot extension.
+  
+      Before we begin, it's important to note that you need to have an active GitHub Copilot subscription to create and use Copilot extensions.
+  
+      ## Creating the Endpoint for Your Copilot Extension
+  
+      A Copilot extension is essentially a GitHub app with a specific endpoint. Let's set up the project and create this endpoint, which together will form your Copilot extension.
+  
+      ### Setting Up Your Project
+  
+      In this guide, we're using [Hono.js](https://hono.dev/) as our web framework, but you can use any web framework or web server of your choice. The core concepts will remain the same regardless of the framework you choose. The only thing to be aware of about the SDK is, for the moment, the only languages supported are TypeScript and JavaScript.
+  
+      1. Create a new Hono project using the Hono CLI:
+  
+          ```bash
+          npm create hono@latest
+          ```
+  
+          Follow the prompts to set up your project. This will create a new TypeScript project using [Hono.js](https://hono.dev/), a lightweight and fast web framework.
+  
+      2. Install the preview SDK for Copilot extensions and Octokit's core package:
+  
+          ```bash
+          npm install @copilot-extensions/preview-sdk @octokit/core
+          ```
+    MARKDOWN
+  
+    # Ensure that rendering does not raise any errors
+    expect { generate_and_parse_markdown(markdown_content) }.not_to raise_error
+  
+    # Generate the HTML output
+    output = generate_and_parse_markdown(markdown_content)
+  
+    # Check that the output does not contain any Liquid syntax errors
+    expect(output).not_to include("Liquid syntax error: Unknown tag")
+  
+    # Optionally, you can check if the output contains expected HTML elements
+    expect(output).to include('<pre class="highlight shell"><code>npm create hono@latest
+</code></pre>')
+  end
+
   it "renders plain text as-is" do
     expect(basic_parsed_markdown.finalize).to include(random_word)
   end
@@ -33,14 +76,67 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
   end
 
   it "escapes some triple backticks within a codeblock when using tildes" do
-    code_block = "​~~~\nhello\n// ```\nwhatever\n// ```\n~~~"
+    code_block = "~~~\nhello\n// ```\nwhatever\n// ```\n~~~"
     number_of_triple_backticks = generate_and_parse_markdown(code_block).scan("```").count
     expect(number_of_triple_backticks).to eq(2)
+  end
+
+  xit "allows more than 1 codeblock written separately" do
+    code_block = "~~~\n Hello my name is  \n~~~   \n ```\n whatever too \n```"
+    number_of_code_blocks = generate_and_parse_markdown(code_block).scan("<code>").count
+    expect(number_of_code_blocks).to eq(2)
+  end
+
+  it "does not throw an error if code in codeblock does not match language" do
+    code_block = "```javascript\n print(123) \n```"
+    generated_code_block = generate_and_parse_markdown(code_block)
+    expect(generated_code_block).to include("print", "123")
   end
 
   it "does not remove the non-'raw tag related' four dashes" do
     code_block = "```\n----\n```"
     expect(generate_and_parse_markdown(code_block)).to include("----")
+  end
+
+  it "renders deeply nested lists without dropping text" do
+    # Redcarpet drops text at nesting levels >= 5 (16+ spaces)
+    # 17 spaces + marker + text
+    markdown = "                 * Deeply nested list item"
+    output = generate_and_parse_markdown(markdown)
+    expect(output).to include("Deeply nested list item")
+  end
+
+  it "does not rewrite list-shaped lines inside fenced code blocks" do
+    markdown = <<~MARKDOWN
+      ```
+                   * This should remain untouched
+      ```
+    MARKDOWN
+    output = generate_and_parse_markdown(markdown)
+    expect(output).to include("             * This should remain untouched")
+  end
+
+  it "does not merge following line when list marker has no trailing text" do
+    markdown = <<~MARKDOWN
+                   * 
+    Next line
+    MARKDOWN
+    output = generate_and_parse_markdown(markdown)
+    expect(output).to include("Next line")
+    expect(output).not_to include(" * Next line")
+  end
+
+
+
+  it "correctly renders escaped code blocks with more than 3 backticks" do
+    # This is the reproduction case from issue #17991
+    # Input: ```` ```javascript ````
+    # Expected: The inner ```javascript should be rendered as literal text
+    markdown_content = "````\n```javascript\n````"
+    output = generate_and_parse_markdown(markdown_content)
+    
+    expect(output).to include("```javascript")
+    expect(output).not_to include("Liquid syntax error")
   end
 
   it "escapes the `raw` Liquid tag in codespans" do
@@ -183,6 +279,112 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
       code_span = "[Chapter 1](#chapter-1)"
       test = generate_and_parse_markdown(code_span)
       expect(test).to eq("<p><a href=\"#chapter-1\">Chapter 1</a></p>\n\n")
+    end
+
+    it "renders mailto links correctly" do
+      code_span = "[Contact us](mailto:test@example.com)"
+      test = generate_and_parse_markdown(code_span)
+      expect(test).to eq("<p><a href=\"mailto:test@example.com\">Contact us</a></p>\n\n")
+    end
+
+
+    it "preserves hyperlinks and structure in five-level nested lists" do
+      nested_list = <<~MARKDOWN
+        - The [first](https://dev.to/) list:
+            - The [second](https://dev.to/) list:
+                - The [third](https://dev.to/) list:
+                    - The [fourth](https://dev.to/) list:
+                        - The [fifth](https://dev.to/) list:
+      MARKDOWN
+
+      test = generate_and_parse_markdown(nested_list)
+      doc = Nokogiri::HTML.fragment(test)
+
+      links = doc.css('a[href="https://dev.to/"]')
+      expect(links.size).to eq(5)
+
+      links.each do |link|
+        expect(link["target"]).to eq("_blank")
+        rel_values = link["rel"].to_s.split
+        expect(rel_values).to include("noopener", "noreferrer")
+      end
+
+      expect(links.map(&:text)).to match_array(%w[first second third fourth fifth])
+
+      expect(doc.css("ul").size).to eq(5)
+
+      # Ensure at least one link is nested within five levels of <ul>
+      expect(
+        links.any? { |link| link.ancestors("ul").size == 5 }
+      ).to be(true)
+    end
+
+    it "renders ten-level nested lists without dropping the deeply nested item text" do
+      # Redcarpet drops link text once list nesting reaches level 5 (16+ spaces
+      # of indentation). Parser#finalize works around this by rewriting the
+      # markdown links on those deeply nested lines into raw <a> HTML. This
+      # fixture builds a genuine ten-level list WITH its parent items, so the
+      # whole tree renders as list elements rather than an indented code block.
+      labels = %w[one two three four five six seven eight nine ten]
+      nested_list = labels.each_with_index.map do |label, index|
+        indent = " " * (index * 4)
+        "#{indent}- The [#{label}](https://dev.to/) list:"
+      end.join("\n")
+
+      test = generate_and_parse_markdown("#{nested_list}\n")
+      doc = Nokogiri::HTML.fragment(test)
+
+      # No deeply nested line should have been swallowed into a code block.
+      expect(doc.css("pre")).to be_empty
+
+      links = doc.css('a[href="https://dev.to/"]')
+
+      # All ten link texts must survive, including the deeper-than-fifth entries
+      # that are flattened by the normalization step.
+      expect(links.map(&:text)).to match_array(labels)
+
+      # Every item renders as a list element (either a true <li>, or, for the
+      # flattened deep levels, inside the list structure rather than a code block).
+      expect(doc.css("li").size).to be >= 5
+      expect(doc.css("ul, ol").size).to be >= 5
+
+      # The levels deeper than five are the ones the disconnected helper fails to
+      # cover: assert their text specifically survived the finalize pipeline.
+      %w[six seven eight nine ten].each do |deep_label|
+        expect(links.map(&:text)).to include(deep_label)
+      end
+    end
+
+    it "preserves indentation beyond the nested-list cutoff inside fenced code blocks" do
+      # The deeply-nested-list workaround targets lines indented 16+ spaces.
+      # Content inside fenced code blocks must be left untouched even when it is
+      # indented past that cutoff. We build the fixture without a squiggly
+      # heredoc (`<<~`) on purpose: `<<~` strips common leading whitespace, which
+      # would dedent the body below 16 spaces and hide any regression that
+      # truncates indentation above the cutoff.
+      deep_indent = " " * 20
+      markdown = "```\n#{deep_indent}deeply indented code line\n```\n"
+
+      output = generate_and_parse_markdown(markdown)
+      code = Nokogiri::HTML.fragment(output).at_css("pre code")
+
+      expect(code).to be_present
+      # The full 20-space indentation must survive verbatim.
+      expect(code.text).to include("#{deep_indent}deeply indented code line")
+      # The markdown link normalization must not have rewritten anything here.
+      expect(output).not_to include("<a href")
+    end
+
+    it "renders tel links correctly" do
+      code_span = "[Call us](tel:+1234567890)"
+      test = generate_and_parse_markdown(code_span)
+      expect(test).to eq("<p><a href=\"tel:+1234567890\">Call us</a></p>\n\n")
+    end
+
+    it "renders other protocol links correctly" do
+      code_span = "[FTP Server](ftp://files.example.com)"
+      test = generate_and_parse_markdown(code_span)
+      expect(test).to eq("<p><a href=\"ftp://files.example.com\">FTP Server</a></p>\n\n")
     end
 
     it "does not render CSS classes" do
@@ -382,7 +584,7 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
       end
 
       it "strips the styles as expected" do
-        linked_user = %(<a class="mentioned-user" href="http://forem.test/user1">@user1</a>)
+        linked_user = %(<a class="mentioned-user" href="#{ApplicationConfig['APP_PROTOCOL']}forem.test/user1">@user1</a>)
         expected_result = <<~HTML.strip
           <p>x{animation:s}#{linked_user} s{}&lt;br&gt;
           &lt;style&gt;{transition:color 1s}:hover{color:red}&lt;/p&gt;
@@ -420,6 +622,22 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
     it "does not raises error if liquid tag was used incorrectly" do
       bad_ltag = "{% #{random_word} %}"
       expect { generate_and_parse_markdown(bad_ltag) }.not_to raise_error
+    end
+  end
+
+  context "when rendering a quote liquid tag through the full pipeline" do
+    it "preserves the quote tag HTML structure" do
+      markdown = '{% quote author="Jane Doe" role="CTO" link="https://example.com" %}Great platform!{% endquote %}'
+      result = generate_and_parse_markdown(markdown)
+      quote = Nokogiri::HTML.fragment(result).at_css(".ltag-quote")
+
+      expect(quote).to be_present
+      expect(quote["class"].split).to include("ltag-quote--with-source")
+      expect(result).to include("ltag-quote__body")
+      expect(result).to include("ltag-quote__footer")
+      expect(result).to include("Jane Doe")
+      expect(result).to include("Great platform!")
+      expect(result).not_to include("<pre><code>")
     end
   end
 
@@ -503,11 +721,11 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
   end
 
   context "when using Liquid variables" do
-    it "prevents Liquid variables" do
-      expect { generate_and_parse_markdown("{{ 'something' }}") }.to raise_error(StandardError)
+    it "allows Liquid variables syntax outside of codeblocks, but does not render them" do
+      expect { generate_and_parse_markdown("{{ 'something' }}") }.not_to raise_error
     end
 
-    it "allows Liquid variables in codeblocks" do
+    it "allows Liquid variables syntax in codeblocks, but does not render them" do
       expect { generate_and_parse_markdown("```\n{{ 'something' }}\n```") }.not_to raise_error
     end
 
@@ -552,13 +770,92 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
     end
 
     it "adds correct syntax highlighting to codeblocks when the hint is not lowercase" do
-      code_block = "```Ada\nwith Ada.Directories;\n````"
+      code_block = "```Ada\n with Ada.Directories;\n```"
       expect(generate_and_parse_markdown(code_block)).to include("highlight ada")
     end
 
     it "adds correct syntax highlighting to codeblocks when the hint is lowercase" do
-      code_block = "```ada\nwith Ada.Directories;\n````"
+      code_block = "```ada\n with Ada.Directories;\n```"
       expect(generate_and_parse_markdown(code_block)).to include("highlight ada")
+    end
+
+    %w[gjs gts].each do |hint|
+      it "adds #{hint} syntax highlighting to Ember template tag codeblocks" do
+        code_block = <<~MARKDOWN
+          ```#{hint}
+          import UiList from 'my-app/components/ui/list';
+
+          <template>
+            <UiList @items={{@items}} />
+          </template>
+          ```
+        MARKDOWN
+
+        output = generate_and_parse_markdown(code_block)
+
+        expect(output).to include("highlight #{hint}")
+        expect(output).to exclude("highlight plaintext")
+        expect(output).to include('<span class="k">import</span>')
+        expect(output).to include('<span class="k">template</span>')
+      end
+    end
+  end
+
+  context "when rendering mermaid diagrams" do
+    let(:diagram) { "```mermaid\ngraph TD;\n    A-->B;\n    A-->C;\n```" }
+
+    it "keeps the data-lang hook through sanitization" do
+      output = generate_and_parse_markdown(diagram)
+
+      expect(output).to include('data-lang="mermaid"')
+      expect(output).to include("graph TD;")
+    end
+
+    it "does not syntax highlight the diagram source" do
+      output = generate_and_parse_markdown(diagram)
+
+      expect(output).not_to include("highlight")
+      expect(output).not_to include("js-actions-panel")
+    end
+
+    it "escapes HTML embedded in the diagram source" do
+      code_block = %(```mermaid\ngraph TD\nA["<img src=x onerror=alert(1)>"]-->B\n```)
+      output = generate_and_parse_markdown(code_block)
+
+      expect(output).to include('data-lang="mermaid"')
+      expect(output).not_to include("<img")
+      expect(output).not_to include("onerror=alert(1)>")
+    end
+
+    it "leaves emoji shortcodes in the diagram source untouched" do
+      code_block = "```mermaid\nsequenceDiagram\n    Alice->>John: Hello :smile:\n```"
+      output = generate_and_parse_markdown(code_block)
+
+      expect(output).to include(":smile:")
+    end
+
+    it "leaves mentions in the diagram source unlinked" do
+      user = create(:user)
+      code_block = "```mermaid\nsequenceDiagram\n    Alice->>John: ping @#{user.username}\n```"
+      output = generate_and_parse_markdown(code_block)
+
+      expect(output).to include("@#{user.username}")
+      expect(output).not_to include("mentioned-user")
+    end
+
+    it "leaves liquid syntax in the diagram source literal" do
+      code_block = "```mermaid\ngraph TD;\n    A[\"{% what %}\"]-->B;\n```"
+      output = generate_and_parse_markdown(code_block)
+
+      expect(output).to include("{% what %}")
+    end
+
+    it "falls back to a highlighted code block for an oversized diagram" do
+      source = "graph TD\n#{"A-->B\n" * 4000}"
+      output = generate_and_parse_markdown("```mermaid\n#{source}```")
+
+      expect(output).not_to include('data-lang="mermaid"')
+      expect(output).to include("highlight plaintext")
     end
   end
 
@@ -605,6 +902,344 @@ RSpec.describe MarkdownProcessor::Parser, type: :service do
           "<p>{% liquid example %}</p>\n",
           { source: :my_source, policy: :my_policy, user: :my_user },
         )
+    end
+  end
+
+  it "removes alt text if it's the default 'Image Description'" do
+      markdown = '![Image Description](https://example.com/image.jpg)'
+      rendered_html = generate_and_parse_markdown(markdown)
+    
+      expect(rendered_html).to include('<img')
+      expect(rendered_html).to include('src="https://example.com/image.jpg"')
+      expect(rendered_html).not_to include('alt="Image Description"')
+  end
+
+  context "when escaped pipes (\\|) are used in markdown" do
+    it "renders \\| inside a table cell as a literal pipe and keeps the table intact" do
+      markdown = <<~MD
+        | input | result |
+        |-------|--------|
+        | a\\|b | c\\|d  |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to include("<table")
+      expect(output).to match(%r{<td[^>]*>\s*a\|b\s*</td>})
+      expect(output).to match(%r{<td[^>]*>\s*c\|d\s*</td>})
+    end
+
+    it "leaves \\| inside fenced code blocks unchanged" do
+      markdown = <<~MD
+        ```
+        a\\|b
+        ```
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to include("a\\|b")
+      expect(output).not_to include("&#124;")
+    end
+
+    it "leaves \\| inside tilde fenced code blocks unchanged" do
+      markdown = <<~MD
+        ~~~
+        a\\|b
+        ~~~
+      MD
+      output = described_class.new(markdown).convert_escaped_pipes_outside_codeblocks(markdown)
+
+      expect(output).to include("a\\|b")
+      expect(output).not_to include("&#124;")
+    end
+
+    it "leaves \\| inside multi-backtick inline code unchanged" do
+      markdown = "`` a\\|b ``"
+      output = described_class.new(markdown).convert_escaped_pipes_outside_codeblocks(markdown)
+
+      expect(output).to include("a\\|b")
+      expect(output).not_to include("&#124;")
+    end
+
+    it "renders \\| in regular prose as a literal pipe" do
+      output = generate_and_parse_markdown('text a\\|b end')
+
+      expect(output).to include("a|b")
+    end
+
+    it "does not consume the backslash in \\\\| (escaped backslash before a pipe)" do
+      input = "leave \\\\|alone"
+
+      result = described_class.new(input).convert_escaped_pipes_outside_codeblocks(input)
+
+      expect(result).to eq(input)
+      expect(result).not_to include("&#124;")
+    end
+
+    it "does not alter tables that contain no escaped pipes" do
+      markdown = <<~MD
+        | input | result |
+        |-------|--------|
+        | foo   | bar    |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to include("<table")
+      expect(output).to match(%r{<td[^>]*>\s*foo\s*</td>})
+      expect(output).to match(%r{<td[^>]*>\s*bar\s*</td>})
+      expect(output).not_to include("&#124;")
+    end
+  end
+
+  context "when markdown tables use column alignment" do
+    it "centers a column declared with :---:" do
+      markdown = <<~MD
+        | h |
+        | :---: |
+        | c |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to match(/<th[^>]*style="text-align: center"[^>]*>/)
+      expect(output).to match(/<td[^>]*style="text-align: center"[^>]*>/)
+    end
+
+    it "right-aligns a column declared with ---:" do
+      markdown = <<~MD
+        | h |
+        | ---: |
+        | c |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to match(/<th[^>]*style="text-align: right"[^>]*>/)
+      expect(output).to match(/<td[^>]*style="text-align: right"[^>]*>/)
+    end
+
+    it "left-aligns a column declared with :---" do
+      markdown = <<~MD
+        | h |
+        | :--- |
+        | c |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to match(/<th[^>]*style="text-align: left"[^>]*>/)
+      expect(output).to match(/<td[^>]*style="text-align: left"[^>]*>/)
+    end
+
+    it "applies per-column alignment in a mixed table" do
+      markdown = <<~MD
+        | left | center | right |
+        | :--- | :----: | ----: |
+        | a | b | c |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to include('style="text-align: left"')
+      expect(output).to include('style="text-align: center"')
+      expect(output).to include('style="text-align: right"')
+    end
+
+    it "leaves cells unstyled when no alignment is declared" do
+      markdown = <<~MD
+        | h |
+        | --- |
+        | c |
+      MD
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).to include("<table")
+      expect(output).not_to include("text-align")
+      expect(output).not_to include("style=")
+    end
+  end
+
+  describe "#calculate_reading_time" do
+    let(:three_hundred_words) { Array.new(300, "word").join(" ") }
+
+    it "calculates reading time via MarkdownProcessor::ReadingTime" do
+      expect(described_class.new(three_hundred_words).calculate_reading_time).to eq(2)
+    end
+  end
+
+  describe "URI and attribute handling across Markdown and Liquid passes" do
+    it "rejects non-http(s) URLs in cta liquid tags" do
+      markdown = "{% cta javascript:alert(1) %}Press this button{% endcta %}"
+
+      expect do
+        generate_and_parse_markdown(markdown)
+      end.to raise_error(StandardError, /Invalid URL for 'link'/)
+    end
+
+    it "escapes quotes in markdown image attributes during the second pass" do
+      markdown = "<div>\n![x\" onerror=\"alert(1)](https://example.com/a.png)\n</div>"
+      output = generate_and_parse_markdown(markdown)
+      doc = Nokogiri::HTML.fragment(output)
+      img = doc.at_css("img")
+
+      expect(img).to be_present
+      expect(img["onerror"]).to be_nil
+    end
+
+    it "omits non-http(s) links during the second pass" do
+      markdown = "<div>\n[click](javascript:alert(1))\n</div>"
+      output = generate_and_parse_markdown(markdown)
+
+      expect(output).not_to include("javascript:")
+    end
+
+    it "removes unsupported attributes from elements with highlight classes or nested in code tags" do
+      img_payload = '<img class="highlight" src="https://example.com/x.png" onerror="alert(1)">'
+      span_payload = '<code><span onclick="alert(1)">click</span></code>'
+
+      img_output = generate_and_parse_markdown(img_payload)
+      span_output = generate_and_parse_markdown(span_payload)
+
+      expect(img_output).not_to include("onerror")
+      expect(span_output).not_to include("onclick")
+    end
+
+    it "post-processes canonical rendered articles without Nokogiri DOM parsing when no images or alerts are present",
+       :aggregate_failures do
+      markdown = <<~MARKDOWN
+        Hello :joy: [GitHub](https://github.com/forem)
+
+        ```ruby
+        puts "hi"
+        ```
+      MARKDOWN
+
+      # Warm the fullscreen action SVG cache once before observing finalize_html DOM/XML parses.
+      generate_and_parse_markdown("```ruby\n1\n```")
+      output = generate_and_parse_markdown(markdown)
+      expect(output).to include("😂", 'target="_blank"', "js-code-highlight", "js-fullscreen-code-action")
+
+      canonical_html = <<~HTML
+        <p>Hello :joy: <a href="https://github.com/forem">GitHub</a></p>
+        <div class="highlight"><pre class="highlight ruby"><code>puts "hi"
+        </code></pre></div>
+      HTML
+
+      allow(Nokogiri).to receive(:HTML).and_call_original
+      allow(Nokogiri::HTML).to receive(:parse).and_call_original
+      allow(Nokogiri::HTML).to receive(:fragment).and_call_original
+      allow(Nokogiri::HTML4::Document).to receive(:parse).and_call_original
+      allow(Nokogiri::HTML4::DocumentFragment).to receive(:parse).and_call_original
+      allow(Nokogiri::XML::Document).to receive(:parse).and_call_original
+
+      finalized = described_class.new(markdown).__send__(
+        :finalize_html,
+        canonical_html,
+        { width: 800, synchronous_detail_detection: false },
+      )
+
+      expect(Nokogiri).not_to have_received(:HTML)
+      expect(Nokogiri::HTML).not_to have_received(:parse)
+      expect(Nokogiri::HTML).not_to have_received(:fragment)
+      expect(Nokogiri::HTML4::Document).not_to have_received(:parse)
+      expect(Nokogiri::HTML4::DocumentFragment).not_to have_received(:parse)
+      expect(Nokogiri::XML::Document).not_to have_received(:parse)
+      expect(finalized).to include("😂", 'target="_blank"', "js-code-highlight", "js-fullscreen-code-action")
+    end
+
+    it "prefixes and probes images only once when native postprocessing declines", :aggregate_failures do
+      image_url = "https://dummyimage.com/100x100"
+      allow(SafeFastImage).to receive(:size).and_return([100, 100])
+      allow(Images::Optimizer).to receive(:call).and_return(image_url)
+
+      html = "<ul><li><br></li></ul>\n<p><img src=\"#{image_url}\" alt=\"img\"></p>\n"
+      output = described_class.new("").__send__(
+        :finalize_html,
+        html,
+        { width: 800, synchronous_detail_detection: true },
+      )
+
+      expect(SafeFastImage).to have_received(:size).once
+      expect(Images::Optimizer).to have_received(:call).once
+      expect(output).not_to include("<br>")
+      expect(output).to include("article-body-image-wrapper", 'loading="lazy"')
+    end
+
+    it "resolves mentions formed after list linebreak removal", :aggregate_failures do
+      user = create(:user, username: "alice")
+      html = "<ul>\n<li>@ali<br>ce</li>\n</ul>\n"
+      output = described_class.new("").__send__(
+        :finalize_html,
+        html,
+        { width: 800, synchronous_detail_detection: false },
+      )
+
+      expect(output).not_to include("<br>")
+      expect(output).to include("<a class=\"mentioned-user\"", "/#{user.username}\">@#{user.username}</a>")
+    end
+  end
+
+  describe "native rendered markdown sanitization parity" do
+    let(:in_domain_markdown) do
+      <<~MARKDOWN
+        # Heading
+
+        Some **bold** text with a [link](https://example.com) and <span onclick="x()">inline html</span>.
+
+        ```ruby
+        def hello; end
+        ```
+
+        | Left | Center |
+        |:-----|:------:|
+        | a    | b      |
+      MARKDOWN
+    end
+
+    let(:fallback_markdown) do
+      <<~MARKDOWN
+        #{in_domain_markdown}
+
+        <a href="javascript:alert(1)">fallback trigger</a>
+      MARKDOWN
+    end
+
+    it "renders the same HTML through #finalize with and without the native sanitizer" do
+      native_results = []
+      allow(ForemNative).to receive(:sanitize_rendered_markdown).and_wrap_original do |method, *args|
+        method.call(*args).tap { |res| native_results << res }
+      end
+
+      native_html = described_class.new(in_domain_markdown).finalize
+      expect(native_results).not_to be_empty
+      expect(native_results).to all(be_a(String))
+
+      allow(ForemNative).to receive(:sanitize_rendered_markdown).and_return(nil)
+      legacy_html = described_class.new(in_domain_markdown).finalize
+
+      expect(native_html).to eq(legacy_html)
+      expect(native_html).not_to include("onclick")
+    end
+
+    it "falls back identically through #finalize for out-of-domain unsafe links" do
+      native_html = described_class.new(fallback_markdown).finalize
+
+      allow(ForemNative).to receive(:sanitize_rendered_markdown).and_return(nil)
+      legacy_html = described_class.new(fallback_markdown).finalize
+
+      expect(native_html).to eq(legacy_html)
+      expect(native_html).not_to include("javascript:", "onclick")
+    end
+
+    it "renders the same HTML through #evaluate_markdown with and without the native allowlist sanitizer" do
+      native_results = []
+      allow(ForemNative).to receive(:sanitize_html_allowlist).and_wrap_original do |method, *args|
+        method.call(*args).tap { |res| native_results << res }
+      end
+
+      native_html = described_class.new(in_domain_markdown).evaluate_markdown
+      expect(native_results).not_to be_empty
+      expect(native_results).to all(be_a(String))
+
+      allow(ForemNative).to receive(:sanitize_html_allowlist).and_return(nil)
+      legacy_html = described_class.new(in_domain_markdown).evaluate_markdown
+
+      expect(native_html).to eq(legacy_html)
     end
   end
 end
