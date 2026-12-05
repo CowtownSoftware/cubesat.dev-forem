@@ -1,6 +1,6 @@
 # cubesat.dev fork
 
-This branch is upstream [forem/forem](https://github.com/forem/forem) plus the changes below. Keep edits to upstream files small, and list every one here so a rebase onto upstream stays easy.
+`main` is upstream [forem/forem](https://github.com/forem/forem) plus the changes below. Keep edits to upstream files small, and list every one here so merging upstream stays easy.
 
 ## Changes to upstream files
 
@@ -15,7 +15,7 @@ This branch is upstream [forem/forem](https://github.com/forem/forem) plus the c
 
 | File | Purpose |
 | --- | --- |
-| `.github/workflows/cubesat-image.yml` | Builds the production image from `cubesat-main` and pushes it to GitHub Container Registry. |
+| `.github/workflows/cubesat-image.yml` | Builds the production image from `main` and pushes it to GitHub Container Registry. |
 | `FORK.md` | This file. |
 
 ## Dropped from the 2024 fork
@@ -80,7 +80,12 @@ Changes to upstream files:
 
 ## Updating from upstream
 
+Merge, never rebase or squash, so the history stays shared with upstream and the next update stays small:
+
 ```bash
 git fetch upstream main
-git rebase upstream/main cubesat-main
+git switch -c forem-update-$(date +%F) origin/main
+git merge upstream/main
 ```
+
+Then open a pull request into `main` and merge it with "Create a merge commit".
