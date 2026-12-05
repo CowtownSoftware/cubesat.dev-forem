@@ -2,7 +2,7 @@ name: Build cubesat.dev image
 
 on:
   push:
-    branches: [cubesat-main]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
