@@ -800,6 +800,7 @@ class StoriesController < ApplicationController
 
   def native_article_json_ld(&on_comments_tree)
     return unless native_json_ld_encoder_active?
+    return if content_locked?(@article) # cubesat.dev fork: build_article_json_ld leaves out the body and comments
 
     edited_at_sec = json_ld_utc_epoch_sec(@article.edited_at)
     return if edited_at_sec == :invalid

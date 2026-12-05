@@ -25,7 +25,16 @@ RSpec.describe "Content access leaks" do
     allow(Settings::UserExperience).to receive(:public).and_return(true)
     # A high score puts the comment in the home feed's comment previews.
     create(:comment, commentable: article, body_markdown: "A comment #{comment_marker}", score: 10)
+    # Count the comment the way a live site does, so pages that only show
+    # comment data when the post has comments (like the article's JSON-LD) are checked too.
+    Comments::Count.call(article, recalculate: true)
     article.reload
+  end
+
+  # The test suite picks a random time zone. The native JSON-LD encoder only runs
+  # when times are in UTC, as on a live site, so pin UTC to check that path.
+  def use_live_site_time_zone
+    allow(Time).to receive(:zone).and_return(ActiveSupport::TimeZone["UTC"])
   end
 
   def expect_no_leak(path, headers: {})
@@ -47,6 +56,22 @@ RSpec.describe "Content access leaks" do
     expect_no_leak(article.path)
     expect(response.body).to include("First paragraph is a public teaser.")
     expect(response.headers["Cache-Control"]).to include("private")
+  end
+
+  it "keeps the body and comments out of the article's JSON-LD" do
+    expect(article.displayed_comments_count).to eq(1)
+    use_live_site_time_zone
+    expect_no_leak(article.path)
+    json_ld = response.body.scan(%r{<script type="application/ld\+json">(.*?)</script>}m).flatten
+    expect(json_ld).not_to be_empty
+    expect(json_ld.map { |raw| JSON.parse(raw) }).to all(satisfy { |data| !data.key?("mainEntity") })
+  end
+
+  it "keeps the comment structured data for a public post" do
+    article.update_columns(access_level: "public")
+    use_live_site_time_zone
+    get article.path
+    expect(response.body).to include(comment_marker)
   end
 
   it "shows the full body to a signed-in member" do
