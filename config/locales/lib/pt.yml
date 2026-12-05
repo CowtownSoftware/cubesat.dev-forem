@@ -268,6 +268,12 @@ pt:
           port:
             description: SMTP server port
             placeholder: SMTP server port
+          connection_security:
+            description: Como a conexão com o servidor de e-mail é protegida. A maioria dos servidores usa STARTTLS na porta 587. Servidores que só aceitam a porta 465, como o Cloudflare Email Sending, precisam de TLS implícito. Automático usa TLS implícito na porta 465 e STARTTLS nas demais.
+            options:
+              auto: Automático (TLS implícito na porta 465, STARTTLS nas demais)
+              starttls: STARTTLS (portas 25, 587, 2587)
+              tls: TLS implícito, também chamado SSL ou SMTPS (portas 465, 2465)
           authentication:
             description: SMTP authentication method
             placeholder: SMTP authentication method

@@ -59,6 +59,25 @@ Changes to upstream files:
 | `app/controllers/admin/articles_controller.rb`, `app/views/admin/articles/_article_item.html.erb` | Per-post override. |
 | `app/views/admin/tags/edit.html.erb`, `config/routes/admin.rb`, `app/models/admin_menu.rb` | Admin pages and menu entry. |
 
+## Email connection security (Cloudflare Email Sending, Resend)
+
+Admin, Settings, Email Server Settings (SMTP) has a "Connection security" choice: Automatic (the default), STARTTLS, or implicit TLS. Upstream only speaks STARTTLS, so servers that only accept implicit TLS on port 465, such as Cloudflare Email Sending, could not be used. Automatic uses implicit TLS on port 465 and keeps upstream's STARTTLS behavior on every other port, so existing setups don't change. The env var `SMTP_CONNECTION_SECURITY` sets the default.
+
+Provider settings:
+
+- Cloudflare Email Sending: address `smtp.mx.cloudflare.net`, port `465`, user name `api_token`, password a Cloudflare API token with Email Sending: Edit, authentication `plain`, connection security Automatic or implicit TLS. The from address must be on a domain onboarded for Email Sending.
+- Resend: address `smtp.resend.com`, port `587`, user name `resend`, password a Resend API key, authentication `plain`, connection security Automatic. Port 465 or 2465 with implicit TLS also works.
+
+Changes to upstream files:
+
+| File | Change |
+| --- | --- |
+| `app/models/settings/smtp.rb` | Adds the `connection_security` setting and turns it into the mail gem's `tls` and `enable_starttls` options. |
+| `app/lib/constants/settings/smtp.rb`, `app/helpers/settings_helper.rb`, `app/views/admin/settings/forms/_smtp.html.erb` | Shows the choice in the admin form. |
+| `config/locales/lib/{en,fr,pt}.yml` | Its description and option names. |
+| `.env_sample` | Documents `SMTP_CONNECTION_SECURITY`. |
+| `spec/models/settings/smtp_spec.rb`, `spec/requests/admin/configs_spec.rb` | Tests for it. |
+
 ## Updating from upstream
 
 ```bash

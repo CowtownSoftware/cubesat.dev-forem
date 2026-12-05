@@ -384,6 +384,22 @@ RSpec.describe "/admin/customization/config" do
           expect(Settings::SMTP.address).to eq(default_address)
           expect(Settings::SMTP.port).to eq(default_port)
         end
+
+        it "saves the connection security for an implicit TLS server", :aggregate_failures do
+          post admin_settings_smtp_settings_path, params: {
+            settings_smtp: { "address" => "smtp.example.com", "port" => "465", "connection_security" => "tls" }
+          }
+          expect(response).to have_http_status(:ok)
+          expect(Settings::SMTP.connection_security).to eq("tls")
+        end
+
+        it "rejects an unknown connection security", :aggregate_failures do
+          post admin_settings_smtp_settings_path, params: {
+            settings_smtp: { "connection_security" => "ssl3" }
+          }
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(Settings::SMTP.connection_security).to eq("auto")
+        end
       end
 
       describe "Tags" do
