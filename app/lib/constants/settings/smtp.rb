@@ -11,6 +11,10 @@ module Constants
             description: I18n.t("lib.constants.settings.smtp.port.description"),
             placeholder: I18n.t("lib.constants.settings.smtp.port.placeholder")
           },
+          connection_security: {
+            description: I18n.t("lib.constants.settings.smtp.connection_security.description"),
+            placeholder: ""
+          },
           authentication: {
             description: I18n.t("lib.constants.settings.smtp.authentication.description"),
             placeholder: I18n.t("lib.constants.settings.smtp.authentication.placeholder")

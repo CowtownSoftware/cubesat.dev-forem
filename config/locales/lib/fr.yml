@@ -268,6 +268,12 @@ fr:
           authentication:
             description: If your mail server requires authentication, you need to specify the authentication type here
             placeholder: i.e. plain, login, or cram_md5
+          connection_security:
+            description: Comment la connexion au serveur de messagerie est sécurisée. La plupart des serveurs utilisent STARTTLS sur le port 587. Les serveurs qui n'acceptent que le port 465, comme Cloudflare Email Sending, demandent le TLS implicite. Automatique choisit le TLS implicite sur le port 465 et STARTTLS sinon.
+            options:
+              auto: Automatique (TLS implicite sur le port 465, STARTTLS sinon)
+              starttls: STARTTLS (ports 25, 587, 2587)
+              tls: TLS implicite, aussi appelé SSL ou SMTPS (ports 465, 2465)
           domain:
             description: If you need to specify a HELO domain, you can do it here
           password:

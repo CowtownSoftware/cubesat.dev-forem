@@ -14,6 +14,7 @@ module SettingsHelper
   end
 
   def smpt_options
-    %i[user_name password address authentication domain port from_email_address reply_to_email_address].freeze
+    %i[user_name password address authentication domain port connection_security from_email_address
+       reply_to_email_address].freeze
   end
 end

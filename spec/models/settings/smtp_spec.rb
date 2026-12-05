@@ -51,6 +51,72 @@ RSpec.describe Settings::SMTP do
                                                from_email_address: from_email_address
                                              })
     end
+
+    context "with connection security" do
+      before do
+        described_class.address = "smtp.example.com"
+        described_class.user_name = "username"
+        described_class.password = "password"
+      end
+
+      it "keeps the STARTTLS defaults on port 587 when set to auto" do
+        described_class.port = 587
+
+        expect(described_class.settings).not_to include(:tls, :enable_starttls, :enable_starttls_auto,
+                                                        :connection_security)
+      end
+
+      it "uses implicit TLS on port 465 when set to auto" do
+        described_class.port = 465
+
+        expect(described_class.settings).to include(tls: true, enable_starttls: false, enable_starttls_auto: false)
+      end
+
+      it "uses implicit TLS on any port when set to tls" do
+        described_class.port = 2465
+        described_class.connection_security = "tls"
+
+        expect(described_class.settings).to include(tls: true, enable_starttls: false, enable_starttls_auto: false)
+      end
+
+      it "requires STARTTLS when set to starttls, even on port 465" do
+        described_class.port = 465
+        described_class.connection_security = "starttls"
+
+        expect(described_class.settings).to include(enable_starttls: :always)
+        expect(described_class.settings).not_to include(:tls)
+      end
+
+      it "falls back to auto when the setting is cleared" do
+        described_class.port = 465
+        described_class.set_connection_security(nil)
+
+        expect(described_class.connection_security).to eq("auto")
+        expect(described_class.settings).to include(tls: true)
+      end
+
+      it "rejects values that are not an option" do
+        expect { described_class.connection_security = "ssl3" }.to raise_error(ActiveRecord::RecordInvalid)
+      end
+
+      it "builds an SMTP session the mail gem accepts with ActionMailer's defaults", :aggregate_failures do
+        described_class.port = 465
+        settings = ActionMailer::Base.smtp_settings.merge(described_class.settings)
+        smtp = Mail::SMTP.new(settings).__send__(:build_smtp_session)
+
+        expect(smtp.tls?).to be true
+        expect(smtp.starttls?).to be false
+      end
+
+      it "builds a STARTTLS session for port 587 with ActionMailer's defaults", :aggregate_failures do
+        described_class.port = 587
+        settings = ActionMailer::Base.smtp_settings.merge(described_class.settings)
+        smtp = Mail::SMTP.new(settings).__send__(:build_smtp_session)
+
+        expect(smtp.tls?).to be false
+        expect(smtp.starttls_auto?).to be true
+      end
+    end
   end
   # rubocop:enable RSpec/ExampleLength
 
